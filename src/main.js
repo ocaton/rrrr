@@ -1,6 +1,9 @@
 import * as THREE from 'three';
-import { bounds, buildings, eachStreet, ground, nearestStreet, places, pushFromWalls, ramps, sightline, surface, verts, ways } from './map.js';
+import { bounds, buildings, buildingsAt, eachStreet, ground, nearestStreet, places, pushFromWalls, ramps, sightline, surface, verts, ways } from './map.js';
 import { cyclist } from './models.js';
+import { BIKES, COLOURS, RIDE, TONES, bikeOf, scores, tidy } from './bikes.js';
+import { CONTROLS, bound, byKey, keyName, label, loadKeys, rebind, resetKeys } from './keys.js';
+import { Lens } from './lens.js';
 import { Player } from './player.js';
 import { createSky } from './sky.js';
 import { People, Traffic } from './traffic.js';
@@ -12,7 +15,7 @@ import { BASICS, Coach } from './coach.js';
 import { Trouble, fail, ready, stage } from './load.js';
 import { Quality } from './quality.js';
 import { Dust, kickUp } from './dust.js';
-import { bell, chime, honk, rideSound, setMuted, startAudio, thud } from './audio.js';
+import { bell, chime, clickSound, crashSound, honk, hopSound, hush, rideSound, setMusic, setMuted, setVolume, startAudio, thud, townSound, whoosh } from './audio.js';
 
 const $ = (s) => document.querySelector(s), touch = matchMedia('(pointer: coarse)').matches;
 let renderer;
@@ -24,17 +27,23 @@ renderer.shadowMap.enabled = true;
 await Promise.race([document.fonts.load('800 54px "Overpass Variable"'), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
 
 // Best times and places found stay on this device
-const saved = { best: {}, place: {}, found: [], learned: null };
+const saved = { best: {}, place: {}, found: [], learned: null, look: {}, set: {}, keys: {} };
+const USUAL = { sound: true, ride: 0.8, town: 0.7, music: 0.5, picture: 'auto', view: 0, shake: !matchMedia('(prefers-reduced-motion: reduce)').matches, pass: true };
 try { Object.assign(saved, JSON.parse(localStorage.getItem('gangtok-downhill') ?? '{}')); } catch { /* a private window, or nothing saved */ }
 const save = () => { try { localStorage.setItem('gangtok-downhill', JSON.stringify({ ...saved, found: [...found] })); } catch { /* fine, just not remembered */ } };
-const found = new Set(saved.found);
+const found = new Set(saved.found), set = { ...USUAL, ...saved.set };
+saved.look = tidy(saved.look); saved.set = set; loadKeys(saved.keys);
+for (const k of ['ride', 'town', 'music']) { set[k] = Math.min(1, Math.max(0, +set[k] || 0)); setVolume(k, set[k]); }
+if (![0, 1, 2].includes(set.view)) set.view = 0;
+if (!['auto', 'best', 'fast'].includes(set.picture)) set.picture = 'auto';
 
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.25, 8000);
 await stage('Raising the hills', 0.55);
 const sky = createSky(scene), town = await buildTown(scene, stage);
 await stage('Waking the town', 0.92);
 const traffic = new Traffic(scene, touch ? 70 : 110), people = new People(scene, touch ? 130 : 210);
-const model = cyclist(), player = new Player(model), racing = new Racing(scene, player), dust = new Dust(scene);
+let model = cyclist(saved.look);
+const player = new Player(model, bikeOf(saved.look.bike).ride), racing = new Racing(scene, player), dust = new Dust(scene);
 traffic.people = people;
 scene.add(model.root);
 const beam = new THREE.SpotLight('#ffe9c0', 0, 60, 0.5, 0.7, 1.1);
@@ -64,29 +73,34 @@ function showCard(l, fresh) {
 }
 
 // ---------- Controls ----------
-const held = new Set(), keys = { KeyW: 'gas', ArrowUp: 'gas', KeyS: 'brake', ArrowDown: 'brake', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'hop', ShiftLeft: 'sprint', ShiftRight: 'sprint' };
-let playing = false, paused = false, view = 0, quiet = false, offer = null;
+const held = new Set(), HOLDS = new Set(['gas', 'brake', 'left', 'right', 'hop', 'sprint']);
+let playing = false, paused = false, view = set.view, quiet = !set.sound, offer = null;
+setMuted(quiet);
 const actions = {
-  view() { view = (view + 1) % 3; snap = true; },
+  view() { view = set.view = (view + 1) % 3; snap = true; save(); },
   time() { sky.skip(); },
   reset() { player.reset(); snap = true; },
-  mute() { quiet = !quiet; setMuted(quiet); $('[data-do=mute]').classList.toggle('off', quiet); },
-  bell() { bell(); player.bell = 1.2; coach.note('bell'); },
+  mute() { quiet = !quiet; set.sound = !quiet; setMuted(quiet); save(); shout(quiet ? 'Sound off' : 'Sound on'); },
+  menu() { if (!$('#panel').hidden) closePanel(); else if (paused) resume(); else openMenu(); },
+  bell() { bell(saved.look.bike === 'roadster'); player.bell = 1.2; coach.note('bell'); },
   trick() {
     if (player.down) return;
-    if (player.airborne) { player.startTrick(input); return; }
+    if (player.airborne) { if (player.startTrick(input)) whoosh(); return; }
     const hit = racing.kick();
     if (hit) { shout(`${hit} is down`, 'Energy up', 'good'); player.energy = Math.min(1, player.energy + 0.3); thud(8); } else thud(1.5);
   },
-  map() { if (paused) closePanel(); else openPanel(); },
+  map() { if (!$('#panel').hidden) closePanel(); else if (!paused) openPanel(); },
   enter() { if (offer) begin(offer[0]); },
 };
-const shortcuts = { KeyC: 'view', KeyT: 'time', KeyR: 'reset', KeyN: 'mute', KeyB: 'bell', KeyH: 'bell', KeyE: 'trick', KeyF: 'trick', KeyM: 'map', Enter: 'enter' };
 addEventListener('keydown', (e) => {
-  if (!playing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.code === 'Escape' || (paused && e.code === 'KeyM')) { if (!e.repeat) { e.preventDefault(); actions.map(); } return; }
-  if (paused) return;
-  if (keys[e.code]) { held.add(e.code); e.preventDefault(); } else if (shortcuts[e.code] && !e.repeat) { if (e.code === 'Enter' && e.target.closest?.('button')) return; actions[shortcuts[e.code]](); }
+  if (listening) { hear(e); return; }
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code === 'Escape' && !e.repeat) { if (!$('#menu').hidden && screen !== 'home') { e.preventDefault(); show('home'); return; } if (playing) { e.preventDefault(); actions.menu(); } return; }
+  const what = byKey[e.code];
+  if (!playing || !$('#menu').hidden) return;
+  if (paused) { if (what === 'map' && !e.repeat) actions.map(); return; }
+  if (e.code === 'Enter') { if (!e.repeat && !e.target.closest?.('button')) actions.enter(); return; }
+  if (HOLDS.has(what)) { held.add(e.code); e.preventDefault(); } else if (what && !e.repeat) actions[what]();
 });
 addEventListener('keyup', (e) => held.delete(e.code));
 const letGo = () => { held.clear(); document.querySelectorAll('.held').forEach((b) => b.classList.remove('held')); };
@@ -95,7 +109,7 @@ document.addEventListener('visibilitychange', () => { letGo(); setMuted(quiet ||
 addEventListener('contextmenu', (e) => { if (playing) e.preventDefault(); });
 for (const b of document.querySelectorAll('[data-hold]')) {
   const id = `touch:${b.dataset.hold}`, up = () => { held.delete(id); b.classList.remove('held'); };
-  keys[id] = b.dataset.hold;
+  byKey[id] = b.dataset.hold;
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); held.add(id); b.classList.add('held'); });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(t, up);
 }
@@ -104,7 +118,7 @@ for (const b of document.querySelectorAll('[data-do]')) b.addEventListener('clic
 const input = { gas: 0, brake: 0, steer: 0, hop: false, sprint: false };
 let padWas = [];
 function readInput() {
-  const on = (n) => [...held].some((k) => keys[k] === n);
+  const on = (n) => [...held].some((k) => byKey[k] === n);
   const pad = navigator.getGamepads?.().find((p) => p?.connected);
   if (held.size) coach.pad = false; else if (pad?.buttons.some((b) => b.pressed)) coach.pad = true; // name the controls being used
   input.gas = Math.max(+on('gas'), pad?.buttons[7]?.value ?? 0);
@@ -125,23 +139,20 @@ function readInput() {
 const coach = new Coach($('#help'), saved.learned ?? (Object.keys(saved.best).length ? BASICS : []), touch, (l) => { saved.learned = l; save(); });
 /** Is someone on foot just in front? */
 const ahead = () => { const s = Math.sin(player.yaw), c = Math.cos(player.yaw), { x, y, z } = player.pos; return people.list.some((q) => { const f = (q.x - x) * s + (q.z - z) * c; return f > 4 && f < 16 && Math.abs((q.x - x) * c - (q.z - z) * s) < 2.5 && Math.abs(q.y - y) < 2; }); };
-$('#lessons').addEventListener('click', () => { coach.again(); cardAge = 99; $('#card').classList.remove('on'); closePanel(); });
 function play() {
-  startAudio();
-  playing = true; snap = true;
+  startAudio(); setMusic('calm');
+  playing = true; resume();
   document.body.classList.remove('menu');
-  $('#menu').hidden = true; $('#hud').hidden = false;
-  
 }
 function begin(race) {
   if (!playing) play();
-  closePanel();
+  coach.stop(); closePanel(); setMusic('race');
   racing.start(race); snap = true; $('#result').hidden = true;
   $('#card').classList.remove('on');
   $('#race').hidden = false; $('#race em').textContent = race.name;
 }
-function quitRace() { racing.quit(); $('#race').hidden = $('#result').hidden = true; }
-$('#go').addEventListener('click', play);
+function quitRace() { racing.quit(); setMusic('calm'); $('#race').hidden = $('#result').hidden = true; }
+$('#go').addEventListener('click', () => { if (playing) resume(); else play(); });
 $('#races').addEventListener('click', () => { play(); openPanel(); });
 $('#offer').addEventListener('click', () => { if (offer) begin(offer[0]); });
 $('#again').addEventListener('click', () => begin(racing.race));
@@ -153,7 +164,7 @@ const look = { x: 0, z: 0, zoom: 1 };
 let toMap = null;
 const raceList = $('#racelist'), placeList = $('#placelist');
 function openPanel() {
-  letGo(); paused = true; coach.note('map'); rideSound({ speed: 0, gas: 1, slide: 0, air: false, chatter: 0 });
+  letGo(); paused = true; coach.note('map'); hush(true);
   $('#panel').hidden = false;
   raceList.replaceChildren(...RACES.map((r) => {
     const b = document.createElement('button'); b.type = 'button';
@@ -176,7 +187,7 @@ function openPanel() {
   toMap = drawAtlas($('#atlas'), player, racing, found, look);
   $('#close').focus({ preventScroll: true });
 }
-function closePanel() { paused = false; $('#panel').hidden = true; }
+function closePanel() { paused = false; hush(false); $('#panel').hidden = true; }
 function travel(x, z) {
   quitRace();
   player.place(nearestStreet(x, z)); player.energy = Math.max(player.energy, 0.5);
@@ -206,12 +217,131 @@ $('#leave').addEventListener('click', () => { quitRace(); closePanel(); });
   $('#zoom').onclick = () => zoom(look.zoom > (look.least ?? 0) * 1.05 ? 0 : 1);
 }
 
+// ---------- The menu: riders and bikes, the tutorial, settings ----------
+let screen = 'home', listening = null, turning = 0.6, dragging = null;
+/** Open the menu over a ride, which waits. */
+function openMenu() { letGo(); paused = true; hush(true); $('#hud').hidden = true; $('#menu').hidden = false; show('home'); }
+function resume() { paused = false; snap = true; hush(false); $('#menu').hidden = true; $('#hud').hidden = false; }
+function show(name) {
+  const from = screen; screen = name; listening = null;
+  for (const id of ['home', 'garage', 'howto', 'settings']) $(`#${id}`).hidden = id !== name;
+  $('#menu').dataset.screen = name; $(`#${name}`).scrollTop = 0;
+  $('#go').textContent = playing ? 'Back to the ride' : 'Ride freely';
+  if (name === 'garage') fillGarage(); else if (name === 'howto') fillControls(); else if (name === 'settings') fillSettings();
+  if (name !== 'home') { aimed = 0; $(`#${name} .back`).focus({ preventScroll: true }); } else (from === 'home' ? $('#go') : $(`[data-open=${from}]`)).focus({ preventScroll: true });
+}
+for (const b of document.querySelectorAll('[data-open]')) b.addEventListener('click', () => show(b.dataset.open));
+for (const b of document.querySelectorAll('.back')) b.addEventListener('click', () => show('home'));
+$('#menu').addEventListener('click', (e) => { startAudio(); if (e.target.closest('button')) clickSound(); });
+
+/** A row of choices where one is picked. Arrow keys move along it. */
+function choices(el, list, now, choose, dress) {
+  el.replaceChildren(...list.map(([name, value]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio');
+    const on = value === now(); b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; b.dataset.value = value;
+    if (dress) dress(b, name, value); else b.textContent = name;
+    b.addEventListener('click', () => { choose(value); for (const q of el.children) { const yes = q.dataset.value === String(now()); q.setAttribute('aria-checked', yes); q.tabIndex = yes ? 0 : -1; } });
+    return b;
+  }));
+  if (!el.querySelector('[tabindex="0"]') && el.firstChild) el.firstChild.tabIndex = 0;
+  el.onkeydown = (e) => {
+    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.code], all = [...el.children], i = all.indexOf(document.activeElement);
+    if (!by || i < 0) return;
+    e.preventDefault(); const next = all[(i + by + all.length) % all.length]; next.focus(); if (!next.disabled) next.click();
+  };
+}
+/** Put on what was chosen. */
+function wear() {
+  model.dispose(); model = cyclist(saved.look); scene.add(model.root); player.model = model;
+  player.ride = { ...RIDE, ...bikeOf(saved.look.bike).ride };
+  player.pose(0, { gas: 0, brake: 0 }); save();
+}
+const swatch = (b, name, value) => { b.style.setProperty('--c', value); b.setAttribute('aria-label', name); b.title = name; };
+function fillGarage() {
+  const look = saved.look, locked = !!racing.race && !racing.over, pick = (k) => (v) => { look[k] = v; wear(); if (k === 'bike') tell(); };
+  const tell = () => {
+    const b = bikeOf(look.bike); $('#about').textContent = b.about;
+    $('#scores').replaceChildren(...scores(b).flatMap(([name, v]) => { const dt = document.createElement('dt'), dd = document.createElement('dd'), i = document.createElement('i'); dt.textContent = name; i.style.width = `${Math.round(v * 100)}%`; dd.append(i); dd.setAttribute('aria-label', `${Math.round(v * 5)} out of 5`); return [dt, dd]; }));
+  };
+  choices($('#bikes'), BIKES.map((b) => [b.name, b.id]), () => look.bike, pick('bike'));
+  for (const b of $('#bikes').children) b.disabled = locked;
+  $('#nochange').hidden = !locked; tell();
+  choices($('[data-look=body]'), [['Man', 'man'], ['Woman', 'woman']], () => look.body, pick('body'));
+  for (const [k, list] of [['frame', COLOURS], ['shirt', COLOURS], ['skin', TONES]]) choices($(`[data-look=${k}]`), list, () => look[k], pick(k), swatch);
+}
+function fillControls() {
+  const device = touch ? 'touch' : 'keys', dl = $('#controls');
+  dl.replaceChildren(...Object.entries(CONTROLS).filter(([k]) => label(k, device)).flatMap(([k, c]) => {
+    const dt = document.createElement('dt'), dd = document.createElement('dd');
+    if (touch) dt.append(Object.assign(document.createElement('kbd'), { textContent: label(k, device) }));
+    else { const b = Object.assign(document.createElement('button'), { type: 'button', textContent: keyName(bound[k]) }); b.dataset.bind = k; b.setAttribute('aria-label', `${c[0]}: ${keyName(bound[k])}. Change this key`); b.addEventListener('click', () => { if (listening) fillControls(); listening = k; const now = $(`[data-bind=${k}]`); now.textContent = 'Press a key'; now.classList.add('wait'); now.focus(); }); dt.append(b); }
+    dd.append(Object.assign(document.createElement('strong'), { textContent: c[0] + (c[1] ? '. ' : '') }), c[1]);
+    return [dt, dd];
+  }));
+  $('#keyhelp').hidden = $('#resetkeys').hidden = touch;
+  for (const el of document.querySelectorAll('[data-key]')) el.textContent = keyName(bound[el.dataset.key]);
+}
+/** The next key pressed goes to the control being changed. */
+function hear(e) {
+  if (e.repeat) return;
+  e.preventDefault(); e.stopPropagation();
+  const k = listening; listening = null;
+  if (e.code !== 'Escape') { rebind(k, e.code); saved.keys = { ...bound }; save(); }
+  fillControls(); $(`[data-bind=${k}]`)?.focus();
+}
+$('#resetkeys').addEventListener('click', () => { resetKeys(); saved.keys = {}; save(); fillControls(); });
+$('#practise').addEventListener('click', () => {
+  if (!playing) play(); else resume();
+  quitRace(); player.place(nearestStreet(...PRACTICE)); player.energy = 1; cardAge = 99; $('#card').classList.remove('on');
+  coach.practise(() => { shout('That’s every move', 'Ride on, or open the map for a race', 'good'); chime([523, 659, 784, 1047]); });
+});
+const HOURS = [['Morning', 7.2], ['Midday', 11.5], ['Sunset', 17.3], ['Night', 21]];
+function fillSettings() {
+  $('#sound').checked = set.sound; $('#shaking').checked = set.shake; $('#passing').checked = set.pass;
+  for (const el of document.querySelectorAll('[data-vol]')) { el.value = Math.round(set[el.dataset.vol] * 100); el.style.setProperty('--v', `${el.value}%`); }
+  const about = () => { $('#picturehelp').textContent = { auto: 'Adjusts itself to keep the ride smooth.', best: 'Full sharpness and every effect. Needs a strong graphics card.', fast: 'Softer picture without effects. Easiest on the battery.' }[set.picture]; };
+  choices($('[data-set=picture]'), [['Automatic', 'auto'], ['Best', 'best'], ['Fast', 'fast']], () => set.picture, (v) => { set.picture = v; quality.hold(v); save(); about(); }); about();
+  choices($('[data-set=view]'), [['Near', 0], ['Far', 1], ['Rider’s eyes', 2]], () => view, (v) => { view = set.view = v; snap = true; save(); });
+  let hour = HOURS.reduce((m, h) => (Math.abs(h[1] - sky.hour) < Math.abs(m[1] - sky.hour) ? h : m))[1];
+  choices($('[data-set=hour]'), HOURS, () => hour, (v) => { hour = sky.hour = v; sky.goal = 0; });
+}
+$('#sound').addEventListener('change', (e) => { set.sound = e.target.checked; quiet = !set.sound; setMuted(quiet); save(); });
+$('#shaking').addEventListener('change', (e) => { set.shake = e.target.checked; save(); });
+$('#passing').addEventListener('change', (e) => { set.pass = e.target.checked; save(); });
+for (const el of document.querySelectorAll('[data-vol]')) {
+  el.addEventListener('input', () => { const k = el.dataset.vol; set[k] = el.value / 100; el.style.setProperty('--v', `${el.value}%`); setVolume(k, set[k]); save(); });
+  el.addEventListener('change', () => { startAudio(); if (el.dataset.vol === 'ride') { hush(false); bell(saved.look.bike === 'roadster'); } else if (el.dataset.vol === 'town') honk(20); }); // hear what you set
+}
+{ // Turn the rider round by dragging
+  const el = $('#menu');
+  el.addEventListener('pointerdown', (e) => { if (screen === 'garage' && e.target === el) { dragging = { x: e.clientX, from: turning }; el.setPointerCapture(e.pointerId); } });
+  el.addEventListener('pointermove', (e) => { if (dragging) turning = dragging.from - (e.clientX - dragging.x) * 0.011; });
+  for (const t of ['pointerup', 'pointercancel']) el.addEventListener(t, () => { dragging = null; });
+}
+/** Behind the garage screen the camera circles the rider, who stands clear of the sign. */
+let aimed = 0;
+function showroom(dt) {
+  if (!dragging && !calm.matches) turning += dt * 0.32;
+  const box = $('.board').getBoundingClientRect(), W = innerWidth, H = innerHeight, side = W - box.right > W * 0.3, x = side ? (box.right + W) / 2 : W / 2, y = side ? H * 0.5 : Math.max(70, box.top / 2), room = side ? Math.min(W - box.right, H * 0.95) : Math.min(W, box.top);
+  const p = player.pos, a = player.yaw + turning, fov = 34, d = Math.min(14, (1.18 / Math.tan((fov * Math.PI) / 360)) * (H / Math.max(120, room))) * 1.02;
+  const cx = p.x + Math.sin(a) * d, cz = p.z + Math.cos(a) * d;
+  camera.fov = fov; camera.position.set(cx, Math.max(p.y + 1.25, ground(cx, cz) + 0.4), cz); camera.lookAt(p.x, p.y + 0.86, p.z);
+  camera.setViewOffset(W, H, W / 2 - x, H / 2 - y, W, H);
+  model.root.visible = true; aimed = 1;
+}
+
 // ---------- Camera ----------
 let snap = true, shake = 0;
 const eye = new THREE.Vector3(), aim = new THREE.Vector3(), want = new THREE.Vector3(), mid = new THREE.Vector3();
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+/** How built-up it is here, from 0 in the woods to 1 in the bazaar. */
+const buildingsNear = (x, z) => { let k = 0; for (const [a, b] of [[0, 0], [45, 0], [-45, 0], [0, 45], [0, -45]]) if (buildingsAt(x + a, z + b).length) k++; return k / 5; };
+// Where practice starts: a quiet stretch with room to jump
+const PRACTICE = [880, -1419];
 let camYaw = 0;
 function follow(dt, time) {
+  if (screen === 'garage' && !$('#menu').hidden) { showroom(dt); return; }
+  if (camera.view?.enabled) { camera.clearViewOffset(); snap = true; }
   if (!playing) { // Drift slowly over the town, looking towards Kangchenjunga
     const t = calm.matches ? 0 : time, a = 0.9 + Math.sin(t * 0.05) * 0.12, m = verts[mall.v[mall.v.length >> 1]], x = m[0] + Math.sin(a) * 175, z = m[1] + Math.cos(a) * 175;
     camera.position.set(x, Math.max(m[2] + 60, ground(x, z) + 30), z);
@@ -239,7 +369,7 @@ function follow(dt, time) {
   aim.set(p.x + s * ahead, p.y + (view === 2 ? 1.5 : 1.2) + Math.sin(-player.pitch) * ahead * (back ? -1 : 1) * 0.8, p.z + c * ahead);
   camera.position.copy(eye);
   const rattle = shake + (player.chatter ?? 0) * 0.035;
-  if (rattle > 0.004 && !calm.matches) { camera.position.x += (Math.random() - 0.5) * rattle; camera.position.y += (Math.random() - 0.5) * rattle; }
+  if (rattle > 0.004 && set.shake) { camera.position.x += (Math.random() - 0.5) * rattle; camera.position.y += (Math.random() - 0.5) * rattle; }
   shake *= Math.exp(-7 * dt);
   camera.lookAt(aim);
   // The horizon tips with you, and the view sinks when the springs do
@@ -296,14 +426,14 @@ let lastCard = null;
 
 function news() {
   for (const n of player.news) {
-    if (n.crash) { shout({ wall: 'Crashed', trick: 'Landed too soon', fall: 'Too far down', tree: 'Hit a tree', nose: 'Nose first' }[n.crash], '', 'bad'); thud(12); shake = 0.6; }
+    if (n.crash) { shout({ wall: 'Crashed', trick: 'Landed too soon', fall: 'Too far down', tree: 'Hit a tree', nose: 'Nose first' }[n.crash], '', 'bad'); crashSound(); shake = 0.6; }
     if (n.trick) coach.note('trick');
     if (n.hop) coach.note('hop');
     if (n.smooth && !player.down) coach.note('smooth');
     if (n.trick) { shout(n.trick, 'Energy up', 'good'); chime([784, 988]); }
     if (n.air > 0.6 && n.smooth && !player.down) { shout('Smooth landing', 'Speed kept', 'good'); player.energy = Math.min(1, player.energy + 0.08); }
     else if (n.air > 0.9 && !player.down) { shout('Big air', `${n.air.toFixed(1)} seconds`, 'good'); player.energy = Math.min(1, player.energy + 0.1); }
-    if (n.hop) thud(1.2);
+    if (n.hop) hopSound();
   }
   player.news.length = 0;
 }
@@ -314,7 +444,7 @@ function raceNews(list) {
     if (n.gate) { shout('Halfway', `Now for ${racing.race.about.split(' to ').at(-1)}`, 'good'); chime([659, 880]); player.energy = 1; }
     if (n.cut) { shout('Short cut', `${n.cut} m saved`, 'good'); chime([659, 784, 988]); player.energy = Math.min(1, player.energy + 0.2); }
     if (n.shoved) thud(4);
-    if (n.lost) shout('Going the long way', touch ? 'Tap Reset to go back' : 'Press R to go back');
+    if (n.lost) shout('Going the long way', touch ? 'Tap Reset to go back' : `Press ${keyName(bound.reset)} to go back`);
     if (n.back) snap = true;
     if (n.finish) {
       const { place, time, cuts } = n.finish, id = racing.race.id, old = saved.best[id];
@@ -329,26 +459,29 @@ function raceNews(list) {
 }
 
 // ---------- Loop ----------
-const quality = new Quality(Math.min(devicePixelRatio, touch ? 1.5 : 2), () => { const was = snap; resize(); snap = was; });
+const lens = new Lens(renderer);
+const quality = new Quality(Math.min(devicePixelRatio, touch ? 1.5 : 2), () => { const was = snap; resize(); snap = was; }, lens.ok ? (touch ? 1 : 2) : 0);
 function resize() {
   renderer.setPixelRatio(quality.ratio);
   renderer.setSize(innerWidth, innerHeight, false);
+  lens.level = quality.fx; lens.resize(renderer.domElement.width, renderer.domElement.height);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   snap = true;
-  if (paused) toMap = drawAtlas($('#atlas'), player, racing, found, look);
+  if (!$('#panel').hidden) toMap = drawAtlas($('#atlas'), player, racing, found, look);
 }
 addEventListener('resize', resize);
-resize();
+if (set.picture === 'auto') resize(); else quality.hold(set.picture);
 
 let before = performance.now(), time = 0, closeRest = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = (now - before) / 1000, dt = Math.min(raw, 0.05);
   before = now;
-  if (paused) return;
+  if (paused && $('#menu').hidden) return; // behind the map nothing moves
   time += dt;
   quality.frame(raw);
+  if (paused) { follow(dt, time); draw(); return; } // the menu is open over a ride
 
   if (playing) {
     readInput();
@@ -357,7 +490,7 @@ function frame(now) {
     player.update(dt, ride);
     if (racing.over && player.speed < 1) player.vel.multiplyScalar(0.8);
     raceNews(racing.update(dt, time));
-    const bump = traffic.update(dt, player, (c) => honk(Math.hypot(c.x - player.pos.x, c.z - player.pos.z)));
+    const bump = traffic.update(dt, player, (c) => honk(Math.hypot(c.x - player.pos.x, c.z - player.pos.z), panTo(c.x, c.z)));
     if (bump > 7.5) player.crash('wall');
     const hit = town.loose.hit(player.pos.x + Math.sin(player.yaw) * 0.7, player.pos.y, player.pos.z + Math.cos(player.yaw) * 0.7, 0.5, player.vel.x, player.vel.z);
     if (hit) { player.vel.multiplyScalar(Math.max(0.65, 1 - hit * 0.6)); thud(5); }
@@ -366,33 +499,55 @@ function frame(now) {
     if (knock > 2.5) { thud(knock); shake = Math.min(0.5, knock * 0.03); }
     if (player.close && time > closeRest) { closeRest = time + 1.5; player.energy = Math.min(1, player.energy + 0.06); }
     player.close = null;
-    rideSound({ speed: player.speed, gas: input.gas, slide: player.slide, air: player.airborne, chatter: player.chatter ?? 0 });
+    rideSound({ speed: player.down ? 0 : player.speed, gas: input.gas, brake: input.brake, slide: player.slide, air: player.airborne, ground: player.way?.k, onRoad: !!player.way, hub: bikeOf(saved.look.bike).hub, crank: player.crank });
+    listen(dt);
     drawText(dt);
     coach.update(dt, { p: player, input, people: ahead, racing: !!racing.race, busy: (cardAge < 11 && !coach.starting) || !!offer || !!racing.over });
     drawRadar(player, racing, traffic, found, dt);
-  } else { traffic.update(dt, player, () => {}); racing.update(dt, time); player.pose(dt, input); }
+  } else { if (screen !== 'garage') $('#go').disabled || listen(dt); traffic.update(dt, player, () => {}); racing.update(dt, time); player.pose(dt, input); }
   people.update(dt, time, player, traffic);
   if (playing) kickUp(dust, player, dt);
   dust.update(dt, 1 - sky.night * 0.75, renderer.domElement.height * 0.9);
   town.loose.update(dt, player.pos.x, player.pos.z);
-  sky.advance(playing ? dt : 0);
+  sky.advance(playing && (set.pass || sky.goal) ? dt : 0);
   follow(dt, time);
-  sky.update(playing ? player.pos : aim.copy(camera.position).setY(camera.position.y - 80), time);
+  draw();
+}
+function draw() {
+  const garage = screen === 'garage' && !$('#menu').hidden;
+  sky.update(playing || garage ? player.pos : aim.copy(camera.position).setY(camera.position.y - 80), time);
   town.update(time, camera.position);
   town.night(sky.night); traffic.night(sky.night);
   const p = player.pos, s = Math.sin(player.yaw), c = Math.cos(player.yaw);
   beam.intensity = sky.night * 90;
   beam.position.set(p.x + s * 1.1, p.y + 1.3, p.z + c * 1.1);
   beam.target.position.set(p.x + s * 14, p.y - 0.4 + Math.sin(-player.pitch) * 13, p.z + c * 14);
-  renderer.clear();
+  lens.begin();
   sky.render(renderer, camera);
   renderer.render(scene, camera);
+  lens.finish(camera, sky.toSun, sky.light, 1 - sky.night);
+}
+/** Which ear a place is nearer to, from -1 on the left to 1 on the right. */
+const panTo = (x, z) => { const dx = x - camera.position.x, dz = z - camera.position.z, d = Math.hypot(dx, dz) || 1, e = camera.matrixWorld.elements; return Math.max(-0.9, Math.min(0.9, ((dx * e[0] + dz * e[2]) / d) * 0.9)); };
+const HOLY = LANDMARKS.filter((l) => ['enchey', 'tsuk', 'chorten', 'gonjang', 'ganesh', 'hanuman'].includes(l.id));
+let heard = 0, around = {};
+/** What there is to hear from here. */
+function listen(dt) {
+  const { x, z, y } = player.pos, near = traffic.cars.filter((c) => !c.away && Math.abs(c.x - x) < 40 && Math.abs(c.z - z) < 40).map((c) => ({ d: Math.hypot(c.x - x, c.z - z, c.y - y), v: c.v, big: c.name === 'jeep', pan: panTo(c.x, c.z) })).sort((a, b) => a.d - b.d).slice(0, 3);
+  if ((heard -= dt) < 0) {
+    heard = 0.4;
+    let folk = 0; for (const q of people.list) if (!q.away) { const d = Math.hypot(q.x - x, q.z - z); if (d < 40) folk += 1 - d / 40; }
+    const built = buildingsNear(x, z), road = player.way && !['trail', 'path', 'steps', 'footway', 'pedestrian'].includes(player.way.k) ? 1 : 0.3;
+    around = { crowd: Math.min(1, folk / 16), woods: 1 - built, road: road * (0.25 + built * 0.75), temple: Math.max(0, ...HOLY.map((l) => 1 - Math.hypot(l.x - x, l.z - z) / 160)) };
+  }
+  townSound(dt, { ...around, night: sky.night, cars: near });
 }
 // Prepare every material and draw once before offering the buttons, so the first ride doesn't start with a stall
 await stage('Nearly there', 0.96);
 follow(0, 0); sky.update(camera.position, 0); town.update(0, camera.position); town.night(0); traffic.night(0);
+lens.begin(); // materials are prepared for the picture they will be drawn into
 await Promise.race([renderer.compileAsync(scene, camera).catch(() => {}), new Promise((r) => setTimeout(r, 6000))]);
 frame(performance.now());
-$('#view').addEventListener('webglcontextlost', (e) => { e.preventDefault(); paused = true; setMuted(true); fail('The graphics stopped', 'Your best times are saved. Start again to carry on.'); });
+$('#view').addEventListener('webglcontextlost', (e) => { e.preventDefault(); paused = true; setMuted(true); show('home'); fail('The graphics stopped', 'Your best times are saved. Start again to carry on.'); });
 ready();
-if (import.meta.env.DEV || location.hash === '#debug') window.game = { THREE, coach, quality, RACES, LANDMARKS, racing, ramps, buildings, begin, travel, play, input, actions, surface, pushFromWalls, ground, eachStreet, nearestStreet, sky, loose: town.loose, player, traffic, people, camera, renderer, verts, ways, scene, setView: (v) => { view = v; snap = true; }, pause: (v) => { paused = v; } };
+if (import.meta.env.DEV || location.hash === '#debug') window.game = { THREE, coach, quality, lens, saved, set, show, openMenu, wear, BIKES, RACES, LANDMARKS, racing, ramps, buildings, begin, travel, play, input, actions, surface, pushFromWalls, ground, eachStreet, nearestStreet, sky, loose: town.loose, player, traffic, people, camera, renderer, verts, ways, scene, setView: (v) => { view = v; snap = true; }, pause: (v) => { paused = v; } };

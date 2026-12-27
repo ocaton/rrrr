@@ -66,14 +66,14 @@ function survey(r) {
 for (const r of RACES) survey(r);
 const linesFor = (r) => (r.lines ??= TASTES.map((t) => r.along(r.legs.map((l) => waysTo(l.to, t)))));
 
-const CREW = [['Pema', '#2f6f8f'], ['Karma', '#7a4a78'], ['Tshering', '#3f7f56'], ['Diki', '#e87c3a'], ['Nima', '#f0efe8']];
+const CREW = [['Pema', '#2f6f8f', 'woman', 'trail'], ['Karma', '#7a4a78', 'man', 'downhill'], ['Tshering', '#3f7f56', 'man', 'bmx'], ['Diki', '#e87c3a', 'woman', 'racer'], ['Nima', '#f0efe8', 'man', 'roadster']];
 export const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th');
 export const clock = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
 
 export class Racing {
   constructor(scene, player) {
     this.player = player; this.race = null; this.over = null;
-    this.crew = CREW.map(([name, shirt]) => { const m = cyclist({ frame: shirt, shirt, helmet: '#e9e4d6' }); m.root.visible = false; scene.add(m.root); return { name, m }; });
+    this.crew = CREW.map(([name, shirt, body, bike], i) => { const m = cyclist({ body, bike, frame: shirt, shirt, skin: ['#c08c64', '#9a6845', '#b07a58'][i % 3], helmet: '#e9e4d6' }); m.root.visible = false; scene.add(m.root); return { name, m }; });
     // A glowing ring of light marks the next gate; chevrons on the ground lead to it
     const glow = (color, o) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: o, side: THREE.DoubleSide, depthWrite: false, fog: false });
     const fade = document.createElement('canvas'); fade.width = 4; fade.height = 64;
@@ -225,9 +225,9 @@ export class Racing {
       r.lean = THREE.MathUtils.damp(r.lean, THREE.MathUtils.clamp(-turn * 1.6, -0.5, 0.5), 6, dt);
       r.pitch = THREE.MathUtils.damp(r.pitch, r.air ? 0.1 : Math.atan(a.fall), 8, dt);
       if (r.v < 13 && a.fall < 0.12) r.crank += dt * Math.min(11, r.v * 1.1);
-      r.m.root.position.set(x, r.y, z);
+      r.m.root.position.set(x, r.y + 0.055, z);
       r.m.root.rotation.set(r.pitch, r.yaw, 0, 'YXZ');
-      r.m.pose({ spin: (r.v / 0.35) * dt, steer: turn, lean: r.lean, crank: r.crank, crouch: a.fall > 0.1 || r.air ? 1 : 0.3, trick: null, down: r.down > 1.1 ? Math.min(1.5, r.down) : r.down > 0 ? r.down * 0.9 : 0 });
+      r.m.pose({ spin: (r.v / r.m.radius) * dt, steer: turn, lean: r.lean, crank: r.crank, crouch: a.fall > 0.1 || r.air ? 1 : 0.3, trick: null, down: r.down > 1.1 ? Math.min(1.5, r.down) : r.down > 0 ? r.down * 0.9 : 0 });
       // Shoulder to shoulder
       if (r.done || r.down || this.count > 0) continue;
       const dx = pl.pos.x - x, dz = pl.pos.z - z, d = Math.hypot(dx, dz);

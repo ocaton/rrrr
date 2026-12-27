@@ -1,9 +1,9 @@
 // The rider: pedalling, gravity, hops, tricks and crashes.
 import * as THREE from 'three';
+import { RIDE } from './bikes.js';
 import { FOOT, bounds, nearestStreet, pushFromWalls, surface, trunks } from './map.js';
 
 const { clamp, damp } = THREE.MathUtils, G = 14;
-export const RIDE = { pedal: 10.5, sprint: 15, power: 7.5, drag: 0.0088, turn: 2.6, grip: 9, width: 0.38, ends: [0.55, -0.45], base: 0.55, wallCrash: 8.5, fallCrash: 19 };
 /** How well a tyre holds on each kind of ground. Leaning, braking and landing all share this. */
 const HOLD = { trail: 0.7, path: 0.74, steps: 0.84, pedestrian: 0.88, living_street: 0.9, footway: 0.93, service: 0.96, residential: 0.97 };
 /** How bumpy it is: this shakes the suspension, not the steering. */
@@ -17,8 +17,8 @@ export const TRICKS = {
 };
 
 export class Player {
-  constructor(model) {
-    this.model = model;
+  constructor(model, ride = {}) {
+    this.model = model; this.ride = { ...RIDE, ...ride };
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3();
     Object.assign(this, { yaw: 0, pitch: 0, roll: 0, lean: 0, steer: 0, slope: 0, climb: 0, crank: 0, crouch: 0, charge: 0, energy: 0.6, airborne: false, airTime: 0, slide: 0, impact: 0, landed: 0, edge: false, down: 0, held: false, trick: null, news: [], safe: null, safeAge: 0, time: 0, tip: 0, tipping: 0, load: 1, nose: 0, nosing: 0, fork: 0, forking: 0, shock: 0, shocking: 0, bob: 0, bobbing: 0, wasClimb: 0, fling: null, tiltBack: 0 });
   }
@@ -74,14 +74,14 @@ export class Player {
     if (input.hop && !this.airborne) this.charge = Math.min(1, this.charge + dt / 0.35);
     else if (this.charge && !this.airborne && !this.down) {
       this.airborne = true; this.airTime = 0;
-      this.vel.y = 3.4 + 2.9 * this.charge + clamp(this.climb, -4, 4);
+      this.vel.y = (3.4 + 2.9 * this.charge) * this.ride.pop + clamp(this.climb, -4, 4);
       this.charge = 0;
       this.news.push({ hop: true });
     } else this.charge = 0;
     this.sprinting = !!input.sprint && !!input.gas && this.energy > 0.01 && !this.airborne;
-    this.energy = clamp(this.energy + (this.sprinting ? -0.2 : 0.035) * dt, 0, 1);
+    this.energy = clamp(this.energy + (this.sprinting ? -0.2 : 0.035 * this.ride.refill) * dt, 0, 1);
     if (this.trick) {
-      this.trick.t += dt / this.trick.time;
+      this.trick.t += (dt * this.ride.flick) / this.trick.time;
       if (this.trick.t >= 1) { this.energy = Math.min(1, this.energy + this.trick.gain); this.news.push({ trick: this.trick.name, kind: this.trick.kind }); this.trick = null; }
     }
     const n = Math.ceil(dt / (1 / 120));
@@ -92,14 +92,14 @@ export class Player {
   }
 
   step(dt, { gas, brake, steer }) {
-    const s = RIDE, { pos: p, vel: v } = this, fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const s = this.ride, { pos: p, vel: v } = this, fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
     let f = v.x * fx + v.z * fz, side = v.x * fz - v.z * fx; // forward and sideways (left) speed
     this.steer = damp(this.steer, steer, 10, dt);
     const road = surface(p.x, p.z, p.y);
     this.way = road.way;
     const rough = road.way || p.y > road.low + 1.5 ? 1 : 0.62;
     // Grip depends on the ground and on how hard the tyres are pressed into it: light over a crest, heavy in a dip
-    const hold = (road.way ? HOLD[road.way.k] ?? 1 : 0.66) * clamp(this.load, 0.35, 1.25), skid = brake && Math.abs(steer) > 0.3 && f > 4.5;
+    const hold = (road.way ? HOLD[road.way.k] ?? 1 : 0.66) ** s.loose * clamp(this.load, 0.35, 1.25), skid = brake && Math.abs(steer) > 0.3 && f > 4.5;
     if (!this.airborne) {
       const top = (this.sprinting ? s.sprint : s.pedal) * rough;
       if (gas) f += s.power * (this.sprinting ? 1.35 : 1) * gas * dt * Math.max(0, 1 - f / top) * (f < 0 ? 2 : 1);
@@ -212,7 +212,7 @@ export class Player {
 
   /** Fork, shock and the rider's own arms and legs: three sprung weights that take up what the ground does. */
   springs(dt, gas, brake) {
-    const sp = this.speed, f = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw), bump = this.airborne || this.down ? 0 : (BUMPS[this.way?.k] ?? (this.way ? 0.05 : 0.7)) * clamp(sp / 9, 0, 1.2);
+    const sp = this.speed, f = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw), bump = this.airborne || this.down ? 0 : (BUMPS[this.way?.k] ?? (this.way ? 0.05 : 0.7)) * clamp(sp / 9, 0, 1.2) * this.ride.soft;
     const n = Math.max(1, Math.ceil(dt / 0.008)), h = dt / n;
     const slowing = brake && f > 1 && !this.airborne ? 1 : 0, heave = clamp((this.load - 1) * 9, -8, 8);
     const lift = this.airborne || this.down ? 0 : slowing && f > 5 ? 0.09 + clamp(-this.slope, 0, 0.5) * 0.3 : gas && this.sprinting && f < 7 ? -0.15 : 0; // hard on the brakes the back wheel lifts; a hard start lifts the front
@@ -244,10 +244,10 @@ export class Player {
     this.lean = -this.tip * clamp(Math.abs(f) / 11, 0, 1) * (this.airborne ? 0.4 : 0.66);
     const chatter = !this.airborne && this.way?.k === 'steps' ? clamp(this.speed / 9, 0, 1) : 0;
     this.chatter = chatter;
-    m.root.position.set(p.x, p.y + Math.abs(Math.sin(this.time * 42)) * 0.03 * chatter + Math.abs(Math.sin(this.nose)) * 0.5, p.z);
+    m.root.position.set(p.x, p.y + 0.055 + Math.abs(Math.sin(this.time * 42)) * 0.03 * chatter + Math.abs(Math.sin(this.nose)) * 0.5, p.z);
     m.root.rotation.set(this.pitch + this.nose, this.yaw, 0, 'YXZ');
-    if (gas && !this.airborne && this.speed < RIDE.sprint) this.crank += dt * clamp(f * 1.1, 2.5, this.sprinting ? 16 : 11);
-    const push = gas && !this.airborne && !this.down && this.speed < RIDE.sprint ? Math.sin(this.crank) * (this.sprinting ? 0.13 : 0.035) : 0; // the bike rocks from side to side under hard pedalling
+    if (gas && !this.airborne && this.speed < this.ride.sprint) this.crank += dt * clamp(f * 1.1, 2.5, this.sprinting ? 16 : 11);
+    const push = gas && !this.airborne && !this.down && this.speed < this.ride.sprint ? Math.sin(this.crank) * (this.sprinting ? 0.13 : 0.035) : 0; // the bike rocks from side to side under hard pedalling
     this.rock = damp(this.rock ?? 0, push, 14, dt);
     this.crouch = damp(this.crouch, this.charge ? 1.5 : this.airborne ? 0.8 : this.slope < -0.1 || this.sprinting || brake ? 1 : 0.15, 9, dt);
     m.pose({ spin: (f / m.radius) * dt, steer: this.steer * clamp(1.2 - f / 22, 0.25, 1), lean: this.lean, rock: this.rock, fork: this.fork, shock: this.shock, bob: this.bob, shift: this.tip * clamp(f / 14, 0, 1), fling: this.fling && this.local(this.fling), crank: this.crank, crouch: this.crouch, trick: this.trick, down: this.down, kick: this.kicking ?? 0 });

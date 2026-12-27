@@ -3,20 +3,24 @@ const LATE = 0.026; // a frame longer than this is a missed one at 60 Hz
 const LOOK = 1.2; // seconds of frames to judge at a time
 
 export class Quality {
-  /** `best` is the sharpest pixel ratio to use; `apply` is called with each new one. */
-  constructor(best, apply, least = 0.7) {
-    this.steps = [best];
-    while (this.steps.at(-1) > least) this.steps.push(Math.max(least, this.steps.at(-1) * 0.82));
+  /** `best` is the sharpest pixel ratio to use and `fx` how many effects to start with; `apply` is called at each change. */
+  constructor(best, apply, fx = 0, least = 0.7) {
+    this.steps = []; this.fixed = null;
+    for (let k = fx; k >= 0; k--) this.steps.push([best, k]); // effects go first, then sharpness
+    while (this.steps.at(-1)[0] > least) this.steps.push([Math.max(least, this.steps.at(-1)[0] * 0.82), 0]);
     this.apply = apply; this.at = 0;
     this.wait = 8; // how long things must run well before trying a sharper picture
     this.calm = this.trial = this.rest = this.capped = 0; this.cap = 60; this.from = null;
     this.clear();
   }
-  get ratio() { return this.steps[this.at]; }
+  get ratio() { return this.steps[this.at][0]; }
+  get fx() { return this.steps[this.at][1]; }
+  /** 'best' and 'fast' stay put; 'auto' adjusts itself. */
+  hold(mode) { this.fixed = mode === 'auto' ? null : mode; this.clear(); this.go(mode === 'fast' ? this.steps.findIndex((s, i) => s[1] === 0 && (s[0] <= 1.01 || i === this.steps.length - 1)) : 0); }
   clear() { this.time = this.count = this.late = 0; }
   go(to) { this.at = to; this.rest = 1; this.calm = 0; this.apply(this.ratio); }
   frame(raw) {
-    if (!(raw > 0 && raw < 0.3)) return; // a hidden tab or a one-off stall says nothing about quality
+    if (this.fixed || !(raw > 0 && raw < 0.3)) return; // a hidden tab or a one-off stall says nothing about quality
     this.time += raw; this.count++; if (raw > LATE) this.late++;
     this.trial = Math.max(0, this.trial - raw); this.capped = Math.max(0, this.capped - raw);
     if (this.time < LOOK) return;

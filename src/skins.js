@@ -99,18 +99,30 @@ export function dress(mat, kind = 'world', extra) {
         vec3 tx = mix(gr, di, smoothstep(.4, .6, vBlend.x + e)); tx = mix(tx, st, smoothstep(.4, .6, vBlend.z + e)); tx = mix(tx, co, smoothstep(.35, .65, vBlend.y + e * .5));`,
       hills: 'vec3 tx = texture(uSkins, vec3(q / 260., 10.)).rgb * .6 + texture(uSkins, vec3(q / 1700., 10.)).rgb * .4;',
     }[kind] ?? 'vec3 tx = mix(vec3(.5), texture(uSkins, vec3(q / METRES[L], float(L < 12 ? L : L == 15 ? 2 : 0))).rgb, FORCE[L]);';
-    sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray uSkins; uniform vec3 uZenith, uHorizon; varying float vSkin; varying vec3 vP, vNn;${kind === 'ground' ? 'varying vec3 vBlend;' : ''}
+    sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray uSkins; uniform vec3 uZenith, uHorizon; varying float vSkin; varying vec3 vP, vNn; float gHigh = 0., gFade = 1.;${kind === 'ground' ? 'varying vec3 vBlend;' : ''}
       const float METRES[16] = float[16](${list(METRES)}); const float FORCE[16] = float[16](${list(FORCE)});\n` + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
         int L = int(vSkin + .5);
         { vec3 n = normalize(vNn); ${pick}
           vec3 far = texture(uSkins, vec3(q / ${kind === 'hills' ? '6000.' : '29.'}, 0.)).rgb;
           ${cover}
+          { vec2 w = fwidth(q); gFade = 1. / (1. + dot(w, w) * 9000.); } gHigh = ${kind === 'ground' ? 'tx.g * .05' : kind === 'hills' ? '0.' : `texture(uSkins, vec3(q / METRES[L], float(L < 12 ? L : L == 15 ? 2 : 0)), 1.3).g * (L > 11 && L < 15 ? 0. : FORCE[L]) * ${kind === 'model' ? '.008' : '.045'}`};
           diffuseColor.rgb *= tx * 2. * (.72 + .56 * far.g); }`)
+      // The texture stands up from the surface, so low sun picks out stones, planks and cracks
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { vec3 sx = dFdx(vViewPosition), sy = dFdy(vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1);
+          vec3 g = sign(det) * (dFdx(gHigh) * r1 + dFdy(gHigh) * r2) * gFade;
+          float most = abs(det) * .7, size = length(g); if (size > most) g *= most / size;
+          if (abs(det) > 1e-12) normal = normalize(abs(det) * normal + g); }`)
       .replace('#include <opaque_fragment>', `if (L >= 12) { // paint, glass and bare metal catch the sky
           vec3 e = normalize(vViewPosition), r = reflect(-e, normal); float up = dot(r, (viewMatrix * vec4(0., 1., 0., 0.)).xyz), f = pow(1. - abs(dot(e, normal)), 3.);
           vec3 s = up > 0. ? mix(uHorizon, uZenith, smoothstep(0., .7, up)) : uHorizon * .28 * (1. + up * .6);
           outgoingLight = mix(outgoingLight, s, L == 12 ? .07 + .5 * f : L == 13 ? .3 + .6 * f : L == 14 ? .25 + .45 * f : .03 + .42 * f); } // slate shines as if it has just rained
+        #if NUM_DIR_LIGHTS > 0
+        if (L != 6 && L != 10) { // a sheen where the sun glances off, only where the sun reaches
+          vec3 v = normalize(vViewPosition), hv = normalize(v + directionalLights[0].direction); float lit = clamp(dot(reflectedLight.directDiffuse, vec3(1.)) / (dot(diffuseColor.rgb, vec3(1.)) + .02) * .6, 0., 1.);
+          outgoingLight += directionalLights[0].color * lit * pow(max(dot(normal, hv), 0.), L >= 12 ? 90. : 22.) * (L >= 12 ? .5 : ${kind === 'model' ? '.025' : '.05'}); }
+        #endif
         #include <opaque_fragment>`);
     extra?.(sh);
   };
@@ -140,7 +152,7 @@ export function cutout(w, h, fill, draw) {
 /** Trees swap from leaves to a flat picture this many metres away, each tree on its own. */
 export const SWAP = matchMedia('(pointer: coarse)').matches ? 70 : 115;
 export function foliage(map, which) {
-  const m = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.38, side: THREE.DoubleSide });
+  const m = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.38, alphaToCoverage: true, side: THREE.DoubleSide });
   m.customProgramCacheKey = () => `leaf-${which}`;
   m.onBeforeCompile = (sh) => {
     if (which) sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>

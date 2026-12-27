@@ -26,6 +26,7 @@ export function createSky(scene) {
       fragmentShader: `
         varying vec3 d; uniform vec3 zenith, horizon, sun, glow; uniform float night, time;
         float h(vec3 p){ p = fract(p * .3183 + vec3(.1, .37, .71)); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+        float n(vec3); float puff(vec2 q){ return n(vec3(q * 1.3, 1.)) * .5 + n(vec3(q * 2.9 + 5., 4.)) * .27 + n(vec3(q * 6.3, 9.)) * .15 + n(vec3(q * 13.7, 2.)) * .08; }
         float n(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
           return mix(mix(mix(h(i),h(i+vec3(1,0,0)),f.x),mix(h(i+vec3(0,1,0)),h(i+vec3(1,1,0)),f.x),f.y),
                      mix(mix(h(i+vec3(0,0,1)),h(i+vec3(1,0,1)),f.x),mix(h(i+vec3(0,1,1)),h(i+vec3(1,1,1)),f.x),f.y),f.z); }
@@ -40,9 +41,10 @@ export function createSky(scene) {
           vec3 g = floor(v * 260.);
           c += step(.9965, h(g + 7.)) * night * smoothstep(.02, .3, up) * (.4 + .6 * h(g));
           vec2 q = v.xz / (up + .12) * 1.4 + vec2(time * .006, 0.);
-          float cl = n(vec3(q * 1.3, 1.)) * .55 + n(vec3(q * 3.1, 4.)) * .3 + n(vec3(q * 7., 9.)) * .15;
-          cl = smoothstep(.52, .78, cl) * smoothstep(.02, .22, up);
-          c = mix(c, mix(horizon, vec3(1.), .55) * (1. - night * .82), cl * .75);
+          float cl = puff(q), thick = cl - puff(q + sun.xz / (abs(sun.y) + .35) * .11); // thinner towards the sun means lit
+          float body = smoothstep(.47, .74, cl) * smoothstep(.02, .2, up), lit = clamp(.55 + thick * 3.4, 0., 1.);
+          vec3 cloud = mix(mix(horizon, zenith, .35) * .74, mix(vec3(1.), glow, .35) * 1.06, lit) + glow * pow(max(dot(v, sun), 0.), 10.) * (1. - body * .6) * .5;
+          c = mix(c, cloud * (1. - night * .84), body * .86);
           gl_FragColor = vec4(c, 1.);
           #include <colorspace_fragment>
         }`,
@@ -94,6 +96,7 @@ export function createSky(scene) {
   scene.fog = new THREE.FogExp2('#fff', 0.0003);
 
   const sky = {
+    toSun, light,
     hour: 7.2,
     night: 0,
     skip() { this.goal = this.hour + 3; },
@@ -132,7 +135,7 @@ export function createSky(scene) {
       cam.quaternion.copy(camera.quaternion);
       cam.position.copy(camera.position);
       dome.position.copy(camera.position);
-      cam.fov = camera.fov; cam.aspect = camera.aspect;
+      cam.fov = camera.fov; cam.aspect = camera.aspect; cam.view = camera.view;
       cam.updateProjectionMatrix();
       renderer.render(back, cam);
       renderer.clearDepth();

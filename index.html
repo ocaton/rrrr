@@ -11,17 +11,63 @@
   <body class="menu">
     <canvas id="view" aria-label="3D view of Gangtok"></canvas>
 
-    <main id="menu">
+    <main id="menu" data-screen="home">
       <div class="board">
-        <h1>Gangtok <br />Downhill</h1>
-        <p>Down the real stairs, lanes and streets, on two wheels.</p>
-        <noscript><p>This game needs JavaScript, which this browser has switched off.</p></noscript>
-        <div id="loading"><span id="stage" role="status">Loading</span><div id="bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div></div>
-        <div id="trouble" role="alert" hidden><strong></strong><span></span><div class="choose"><button type="button" id="retry">Try again</button></div></div>
-        <div class="choose" id="start">
-          <button type="button" id="races" disabled>Pick a race</button>
-          <button type="button" id="go" disabled>Ride freely</button>
-        </div>
+        <section id="home">
+          <h1>Gangtok <br />Downhill</h1>
+          <p>Down the real stairs, lanes and streets, on two wheels.</p>
+          <noscript><p>This game needs JavaScript, which this browser has switched off.</p></noscript>
+          <div id="loading"><span id="stage" role="status">Loading</span><div id="bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div></div>
+          <div id="trouble" role="alert" hidden><strong></strong><span></span><div class="choose"><button type="button" id="retry">Try again</button></div></div>
+          <div class="choose" id="start">
+            <button type="button" id="go" disabled>Ride freely</button>
+            <button type="button" id="races" disabled>Pick a race</button>
+            <button type="button" class="line" data-open="garage" disabled>Rider and bike</button>
+            <button type="button" class="line" data-open="howto" disabled>How to ride</button>
+            <button type="button" class="line" data-open="settings" disabled>Settings</button>
+          </div>
+        </section>
+
+        <section id="garage" hidden>
+          <header><h2>Rider and bike</h2><button type="button" class="back">Done</button></header>
+          <h3 id="l-bike">Bike</h3>
+          <div id="bikes" class="chips" role="radiogroup" aria-labelledby="l-bike"></div>
+          <p id="about"></p>
+          <dl id="scores"></dl>
+          <p id="nochange" hidden>Finish or leave the race to change bikes.</p>
+          <h3 id="l-frame">Bike colour</h3><div class="swatches" role="radiogroup" aria-labelledby="l-frame" data-look="frame"></div>
+          <h3 id="l-body">Rider</h3>
+          <div class="chips two" role="radiogroup" aria-labelledby="l-body" data-look="body"></div>
+          <h3 id="l-shirt">Jersey</h3><div class="swatches" role="radiogroup" aria-labelledby="l-shirt" data-look="shirt"></div>
+          <h3 id="l-skin">Skin</h3><div class="swatches" role="radiogroup" aria-labelledby="l-skin" data-look="skin"></div>
+        </section>
+
+        <section id="howto" hidden>
+          <header><h2>How to ride</h2><button type="button" class="back">Done</button></header>
+          <div class="choose"><button type="button" id="practise">Practise each move</button></div>
+          <p>A short ride that teaches one move at a time.</p>
+          <dl id="controls"></dl>
+          <p id="keyhelp">Arrow keys steer too. To change a key, choose it above and press the new one.</p>
+          <button type="button" class="line" id="resetkeys">Put the usual keys back</button>
+        </section>
+
+        <section id="settings" hidden>
+          <header><h2>Settings</h2><button type="button" class="back">Done</button></header>
+          <h3>Sound</h3>
+          <label class="switch"><input type="checkbox" id="sound" checked /><span>Sound on</span></label>
+          <label class="slide"><span>Bike</span><input type="range" min="0" max="100" data-vol="ride" /></label>
+          <label class="slide"><span>Town</span><input type="range" min="0" max="100" data-vol="town" /></label>
+          <label class="slide"><span>Music</span><input type="range" min="0" max="100" data-vol="music" /></label>
+          <h3 id="l-picture">Picture</h3>
+          <div class="chips" role="radiogroup" aria-labelledby="l-picture" data-set="picture"></div>
+          <p id="picturehelp"></p>
+          <h3 id="l-view">Camera</h3>
+          <div class="chips" role="radiogroup" aria-labelledby="l-view" data-set="view"></div>
+          <label class="switch"><input type="checkbox" id="shaking" checked /><span>Camera shake</span></label>
+          <h3 id="l-hour">Time of day</h3>
+          <div class="chips" role="radiogroup" aria-labelledby="l-hour" data-set="hour"></div>
+          <label class="switch"><input type="checkbox" id="passing" checked /><span>Time passes as you ride</span></label>
+        </section>
       </div>
       <p class="credit">Streets and buildings © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>. Elevation: SRTM, via Terrain Tiles on AWS.</p>
     </main>
@@ -34,11 +80,10 @@
       </div>
       <div id="race" hidden><b></b><div><em></em><span></span></div><u><i></i></u></div>
       <div id="tools">
-        <button type="button" data-do="map">Map<kbd>M</kbd></button>
-        <button type="button" data-do="view">View<kbd>C</kbd></button>
-        <button type="button" data-do="time">Time<kbd>T</kbd></button>
-        <button type="button" data-do="reset">Reset<kbd>R</kbd></button>
-        <button type="button" data-do="mute">Sound<kbd>N</kbd></button>
+        <button type="button" data-do="map">Map<kbd data-key="map">M</kbd></button>
+        <button type="button" data-do="view">View<kbd data-key="view">C</kbd></button>
+        <button type="button" data-do="reset">Reset<kbd data-key="reset">R</kbd></button>
+        <button type="button" data-do="menu">Menu<kbd>Esc</kbd></button>
       </div>
       <div id="shout" aria-live="polite"></div>
       <div id="card" aria-live="polite"><strong></strong><p></p><span></span></div>
@@ -65,17 +110,6 @@
         <h3>Take a taxi to <span id="tally"></span></h3>
         <div id="placelist"></div>
         <button type="button" id="leave" hidden>Leave this race</button>
-        <h3>Controls</h3>
-        <dl id="controls">
-          <dt>W S A D or arrows</dt><dd>Pedal, brake, lean</dd>
-          <dt>Shift</dt><dd>Sprint, while the yellow bar lasts</dd>
-          <dt>Space</dt><dd>Hold, then let go to jump</dd>
-          <dt>S or W in the air</dt><dd>Lift or drop the front wheel</dd>
-          <dt>E</dt><dd>Trick in the air, kick on the ground</dd>
-          <dt>B</dt><dd>Bell</dd>
-          <dt>R</dt><dd>Back to the path</dd>
-        </dl>
-        <button type="button" id="lessons">Show the riding tips again</button>
         <p>Tap anywhere on the map to start from there. In a race any way down counts: the yellow line is only the safe one. Blue dashes are stairways, orange dashes are dirt trails.</p>
       </div>
     </section>

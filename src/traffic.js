@@ -186,6 +186,8 @@ export class Traffic {
 }
 
 const pal = (l) => l.map((c) => new THREE.Color(c)), pick = (l) => l[(rnd() * l.length) | 0];
+const WHITE = new THREE.Color('#ffffff'), TEMPLES = LANDMARKS.filter((l) => ['enchey', 'tsuk', 'chorten', 'gonjang', 'nit'].includes(l.id));
+const KHO = pal(['#5a1f2a', '#1f3f5c', '#2f5a47', '#6d3a1d', '#3b2f55', '#8a2f45', '#2b2d33', '#a0692a', '#3f7480']), SASH = pal(['#d99a1c', '#c9527e', '#e8d9b0', '#3c8a5a', '#c8352b']), CHOLO = pal(['#8f1f24', '#b3271e', '#1f5a45', '#3b2255', '#1d3a63']), PALE = pal(['#ece7da', '#d5cdb8', '#c3c9cb', '#e3d6c0']), DARK = pal(['#26282c', '#3a3128', '#2a3a4c', '#4b2a28', '#54574f']), MAROON = pal(['#6d1f22', '#7d2623', '#5a1a20']), [CREAM, SAFFRON] = pal(['#efe8d6', '#d9921f']);
 const SHIRTS = pal(['#26282c', '#2f4a6b', '#6d7f8c', '#7e2f2c', '#d8d3c6', '#3f5a43', '#b98a34', '#4a3b5c', '#8c8f8a', '#1d2f45', '#a8492f', '#e8e4d8', '#586b3a']), TROUSERS = pal(['#23262d', '#2f4057', '#4b5a6e', '#6c6250', '#1c1c1e', '#8a7c62']), SILK = pal(['#b3271e', '#d99a1c', '#2f62ad', '#7a2a5c', '#2f7f57', '#c9527e', '#e0762a', '#345c73']), BAGS = pal(['#e9e6dc', '#c8352b', '#2f62ad', '#e87ca6', '#6b4a2c']), TONES = pal(['#ffffff', '#f3e2d6', '#dcc7b8', '#fff2e6']);
 const CROWD = { pedestrian: 1, living_street: 0.8, steps: 0.3, footway: 0.35, tertiary: 0.34, primary: 0.3, secondary: 0.3, trunk: 0.16, unclassified: 0.24, residential: 0.22, service: 0.12, path: 0.06, trail: 0.02 };
 
@@ -202,27 +204,39 @@ export class People {
       });
     }
     const parts = personParts();
-    this.pose = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4); this.stride = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+    // One mesh for each piece of clothing. Every piece keeps its own list of who is wearing it.
     this.m = {};
     for (const k in parts) {
       const m = this.m[k] = new THREE.InstancedMesh(parts[k], walking, count);
-      if (k !== 'skirt' && k !== 'bag') { parts[k].setAttribute('aPose', this.pose); parts[k].setAttribute('stride', this.stride); }
-      m.setColorAt(0, SHIRTS[0]); m.castShadow = true; m.frustumCulled = false; scene.add(m);
+      m.aPose = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4); m.stride = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+      parts[k].setAttribute('aPose', m.aPose); parts[k].setAttribute('stride', m.stride);
+      m.setColorAt(0, SHIRTS[0]); m.castShadow = true; m.frustumCulled = false; m.count = 0; scene.add(m);
     }
     this.list = Array.from({ length: count }, () => ({ away: true }));
     // Some come in twos and threes
     this.list.forEach((p, i) => { if (i % 4 === 1 || i % 12 === 2) p.lead = this.list[i - (i % 4 === 1 ? 1 : 2)]; });
   }
-  outfit(p) {
-    const silk = rnd() < 0.24;
-    Object.assign(p, { shirt: silk ? pick(SILK) : pick(SHIRTS), legs: pick(TROUSERS), skirt: silk ? (rnd() < 0.7 ? p.shirt : pick(SILK)) : null, bag: rnd() < 0.3 ? pick(BAGS) : null, tone: pick(TONES), size: 0.9 + rnd() * 0.19, phase: rnd() * 6, step: rnd() * 6, v0: 0.75 + rnd() * 0.65 });
-    if (rnd() < 0.09) p.size *= 0.68; // children
+  /** What to wear. Mostly jeans and jackets, as on any day, with the dress of Sikkim's Bhutia, Nepali and Lepcha people among them. */
+  outfit(p, x = p.x, z = p.z) {
+    const temple = TEMPLES.some((l) => Math.hypot(l.x - x, l.z - z) < 170), she = rnd() < 0.5, child = rnd() < 0.09, k = rnd(), wear = [], on = (part, color = WHITE) => wear.push([part, color]);
+    let shirt = pick(SHIRTS), legs = pick(TROUSERS), long = false, head = she ? (rnd() < 0.6 ? 'long' : 'bun') : 'crop';
+    if (!child && temple && k < 0.45) { shirt = pick(MAROON); legs = MAROON[0]; on('kho', pick(MAROON)); on('shawl', MAROON[1]); on('sash', SAFFRON); long = true; head = null; } // monks
+    else if (!child && k < 0.17) { // Bhutia
+      if (she) { shirt = pick(SILK); on('kho', pick(KHO)); on('sash', pick(SASH)); if (rnd() < 0.6) on('pangden'); long = true; head = rnd() < 0.7 ? 'bun' : 'long'; } else { shirt = CREAM; on('coat', pick(KHO)); on('sash', pick(SASH)); if (rnd() < 0.4) head = 'cap'; }
+    } else if (!child && k < 0.35) { // Nepali
+      if (she) { shirt = pick(CHOLO); on('skirt', pick(SILK)); on('sash', pick(SASH)); if (rnd() < 0.65) on('shawl', pick(SILK)); long = true; } else { shirt = legs = pick(PALE); on('daura', shirt); on('waistcoat', pick(DARK)); head = 'topi'; }
+    } else if (!child && k < 0.42) { // Lepcha
+      if (she) { shirt = pick(SILK); on('kho', pick(SILK)); on('sash', pick(CHOLO)); long = true; head = 'bun'; } else { shirt = CREAM; legs = CREAM; on('dumpra'); head = 'cap'; }
+    } else if (rnd() < 0.5) on('jacket', pick(SHIRTS));
+    if (head) on(head); if (head === 'crop' && rnd() < 0.22) on('beanie', pick(SHIRTS));
+    if (rnd() < 0.26) on('bag', pick(BAGS));
+    Object.assign(p, { shirt, legs, wear, long, tone: pick(TONES), size: (0.9 + rnd() * 0.19) * (child ? 0.68 : she ? 0.96 : 1), phase: rnd() * 6, step: rnd() * 6, v0: 0.75 + rnd() * 0.65 });
   }
   bring(p, px, pz, r0, r1) {
-    if (p.lead) { if (p.lead.away) return; this.outfit(p); Object.assign(p, { away: false, mode: 'walk', ox: 0, oz: 0, hop: 0, look: 0, armR: 0, armL: 0, yaw: p.lead.yaw, x: p.lead.x, y: p.lead.y, z: p.lead.z, beside: rnd() < 0.5 ? 0.75 : -0.75, v: 0, mood: 0, amp: 1 }); return; }
+    if (p.lead) { if (p.lead.away) return; this.outfit(p, p.lead.x, p.lead.z); Object.assign(p, { away: false, mode: 'walk', ox: 0, oz: 0, hop: 0, look: 0, armR: 0, armL: 0, yaw: p.lead.yaw, x: p.lead.x, y: p.lead.y, z: p.lead.z, beside: rnd() < 0.5 ? 0.75 : -0.75, v: 0, mood: 0, amp: 1 }); return; }
     const s = around(this.spots, px, pz, r0, r1, (q) => rnd() < q.p && Math.hypot(q.x - px, q.z - pz) > r0);
     if (!s) return;
-    this.outfit(p);
+    this.outfit(p, s.x, s.z);
     const road = !FOOT.has(s.w.k) && s.w.k !== 'pedestrian' && s.w.k !== 'living_street', mall = s.w.n === 'Mahatma Gandhi Marg';
     Object.assign(p, { w: s.w, s: s.i + rnd() * 0.9, dir: rnd() < 0.5 ? 1 : -1, road, off: (rnd() < 0.5 ? -1 : 1) * (road ? 0.42 : mall ? 0.1 + rnd() * 0.33 : 0.06 + rnd() * 0.3), mode: 'walk', t: 3 + rnd() * 14, ox: 0, oz: 0, hop: 0, look: 0, armR: 0, armL: 0, v: p.v0, mood: 0, hurry: 0, away: false, gone: false, taxi: null, boarding: false, amp: 1, yaw: rnd() * 6 });
     if (rnd() < 0.22) { p.mode = 'stand'; p.t = 4 + rnd() * 12; p.face = rnd() * 6.3; }
@@ -233,13 +247,14 @@ export class People {
     if (!p) return;
     const s = this.spots.at(c.x, c.z).reduce((m, q) => (!FOOT.has(q.w.k) && Math.hypot(q.x - c.x, q.z - c.z) < (m ? Math.hypot(m.x - c.x, m.z - c.z) : 20) ? q : m), null);
     if (!s) return;
-    this.outfit(p);
+    this.outfit(p, s.x, s.z);
     Object.assign(p, { w: s.w, s: s.i + 0.1, dir: rnd() < 0.5 ? 1 : -1, road: true, off: 0.42, mode: 'walk', t: 12, ox: 0, oz: 0, hop: 0, look: 0, armR: 0, armL: 0, v: p.v0, mood: 0, hurry: 0, away: false, gone: false, taxi: null, boarding: false, amp: 1, yaw: c.yaw });
   }
   update(dt, time, player, traffic) {
     const px = player.pos.x, pz = player.pos.z, py = player.pos.y, sp = player.speed, R = SEEN * 0.5;
     const hx = player.vel.x / (sp || 1), hz = player.vel.z / (sp || 1);
-    const slot = { n: 0, skirt: 0, bag: 0 };
+    for (const k in this.m) this.m[k].count = 0;
+    const put = (k, p, color) => { const m = this.m[k], i = m.count++; m.setMatrixAt(i, M); m.setColorAt(i, color); m.stride.setX(i, p.step); m.aPose.setXYZW(i, p.look, p.armR, p.armL, p.amp * (p.long ? 0.5 : 1)); };
     crossing.length = hailing.length = 0;
     for (const p of this.list) {
       if (!p.away && Math.hypot(p.x - px, p.z - pz) > R + 30) p.away = true;
@@ -302,7 +317,7 @@ export class People {
       p.floor = y;
 
       // Seeing you coming. The further off you are noticed the calmer the step aside; the bell helps.
-      const ex = x + p.ox - px, ez = z + p.oz - pz, d = Math.hypot(ex, ez) || 1, level = Math.abs(y - py) < 3, front = ex * hx + ez * hz, aside = ex * hz - ez * hx, warned = player.bell > 0 ? 1.7 : 1;
+      const ex = x + p.ox - px, ez = z + p.oz - pz, d = Math.hypot(ex, ez) || 1, level = Math.abs(y - py) < 3, front = ex * hx + ez * hz, aside = ex * hz - ez * hx, warned = player.bell > 0 ? 1.7 * player.ride.bell : 1;
       p.dodge = Math.max(0, (p.dodge ?? 0) - dt);
       if (level && sp > 2.2 && front > -0.4 && front < (3 + sp * 1.15) * warned && Math.abs(aside) < 1.55) {
         const s = Math.sign(aside) || (p.phase > 3 ? 1 : -1), late = front < 1.2 + sp * 0.3, v = late ? 5.5 : 2.6;
@@ -332,17 +347,13 @@ export class People {
       p.amp = damp(p.amp, clamp(moving / 0.9, 0, 1.5), 8, dt); p.step += dt * (1.2 + moving * 4.6) * (p.amp > 0.08 ? 1 : 0) / p.size;
       p.x = x; p.z = z; p.y = y;
       if (d > Math.min(R, 135)) continue;
-      const up = Math.sin(p.hop * Math.PI) * 0.55 + Math.abs(Math.cos(p.step)) * 0.03 * p.amp - 0.01, i = slot.n++;
+      const up = Math.sin(p.hop * Math.PI) * 0.55 + Math.abs(Math.cos(p.step)) * 0.03 * p.amp + 0.02;
       M.compose(V.set(x, y + up, z), Q.setFromEuler(E.set(p.dodge ? -0.06 : p.hurry ? 0.12 : 0, p.yaw, Math.sin(p.step) * 0.025 * p.amp)), ONE.setScalar(p.size));
-      this.stride.setX(i, p.step); this.pose.setXYZW(i, p.look, p.armR, p.armL, p.amp * (p.skirt ? 0.6 : 1));
-      this.m.body.setMatrixAt(i, M); this.m.legs.setMatrixAt(i, M); this.m.rest.setMatrixAt(i, M);
-      this.m.body.setColorAt(i, p.shirt); this.m.legs.setColorAt(i, p.legs); this.m.rest.setColorAt(i, p.tone);
-      if (p.skirt) { this.m.skirt.setMatrixAt(slot.skirt, M); this.m.skirt.setColorAt(slot.skirt++, p.skirt); }
-      if (p.bag) { this.m.bag.setMatrixAt(slot.bag, M); this.m.bag.setColorAt(slot.bag++, p.bag); }
+      put('body', p, p.shirt); put('legs', p, p.legs); put('rest', p, p.tone);
+      for (const [k, color] of p.wear) put(k, p, color);
     }
     this.settled = true;
     ONE.setScalar(1);
-    for (const k in this.m) { const m = this.m[k]; m.count = k === 'skirt' || k === 'bag' ? slot[k] : slot.n; m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = true; }
-    this.stride.needsUpdate = this.pose.needsUpdate = true;
+    for (const k in this.m) { const m = this.m[k]; m.visible = m.count > 0; m.instanceMatrix.needsUpdate = m.instanceColor.needsUpdate = m.stride.needsUpdate = m.aPose.needsUpdate = true; }
   }
 }

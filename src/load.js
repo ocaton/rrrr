@@ -23,7 +23,7 @@ export function stage(text, share) {
 export function ready() {
   clearTimeout(slowTimer);
   $('#loading').hidden = true;
-  for (const b of document.querySelectorAll('.choose button')) b.disabled = false;
+  for (const b of document.querySelectorAll('#start button')) b.disabled = false;
 }
 /** Say plainly what went wrong and offer another go. Trying again is a fresh page, so nothing is ever half started twice. */
 export function fail(title, advice) {

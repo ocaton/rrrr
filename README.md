@@ -25,13 +25,30 @@ npm run dev
 | Change view | C | Y |
 | Skip three hours | T | |
 | Back to the path | R | |
-| Sound | N | |
+| Sound on or off | N | |
+| Menu | Esc | |
 
-Hold a direction while you press E: left or right spins, down is a backflip, up is a superman. Land too early and you come off. Phones get on-screen buttons. On the big map, drag to move, scroll to zoom, and tap to ride from anywhere.
+Any key can be changed under Menu, How to ride. Hold a direction while you press E: left or right spins, down is a backflip, up is a superman. Land too early and you come off. Phones get on-screen buttons. On the big map, drag to move, scroll to zoom, and tap to ride from anywhere.
 
-The first time you ride, the game teaches one move at a time and skips any you have already worked out. The full list of controls, and a button to see the tips again, are at the bottom of the map panel.
+The first time you ride, the game teaches one move at a time and skips any you have already worked out. To go through all of them, open the menu and choose How to ride, then Practise each move.
 
-If your device struggles, the picture gets softer to keep the ride smooth, and sharpens again once there is room.
+## Bikes
+
+| | Good for | Watch out for |
+|---|---|---|
+| Trail bike | Everything | |
+| Downhill bike | Stairs, roots, heavy landings | Slow to pedal |
+| BMX | Jumps, tricks, tight turns | Low top speed |
+| Road racer | Fast tarmac | Slides on dirt, falls after big drops |
+| Old roadster | Busy streets: a loud bell, and energy returns twice as fast | Slow |
+
+Rider and bike in the menu also sets the rider, jersey, skin and bike colours. The numbers behind each bike are in `src/bikes.js`.
+
+## Sound and picture
+
+All sound and music is made in code as you play (`src/audio.js`); there are no recordings. The tune is original. Bike, town and music have their own volumes in Settings.
+
+If your device struggles, the extra lighting effects go first, then the picture gets softer to keep the ride smooth. Both return once there is room. Settings can fix it at Best or Fast instead.
 
 ## How it rides
 
@@ -44,6 +61,8 @@ If your device struggles, the picture gets softer to keep the ride smooth, and s
 ## What is real
 
 The streets, stairways, ropeway line, 160 shop and place names and about 2,000 building outlines come from OpenStreetMap. The hills come from open elevation data, out to Kangchenjunga (snow peaks are drawn a little taller than life). The dirt trails are invented for the game and are not real paths. All surface textures are painted in code (`src/skins.js`).
+
+About four in ten people on the street wear dress modelled on Sikkim's communities: the Bhutia kho, with the striped pangden apron of married women; Nepali daura suruwal with waistcoat and topi, and pharia with a shawl; and Lepcha dumpra and dumdyam. Monks walk near the monasteries. Garments follow written descriptions, simplified, and the colours are chosen for the game.
 
 Building heights, colours and shopfronts are made up, and so are about 3,900 extra buildings, added where the map has no outlines yet. The look of MG Marg, Ganesh Tok and the town was modelled by eye from openly licensed photographs on [Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:Gangtok); none of the photographs are in the game. A few shop names on MG Marg were read off those photographs and are not at their exact doors. The remaining signs are everyday names made up to fill the gaps (`src/names.js`). Other landmarks are modelled from written descriptions. Do Drul Chorten and VIP Colony are not on the source map, so their positions are approximate. Paths are slightly wider than in life so they are fun to ride.
 
@@ -64,6 +83,8 @@ Building heights, colours and shopfronts are made up, and so are about 3,900 ext
 - Himalayan Zoological Park: [Central Zoo Authority](https://cza.nic.in/uploads/documents/reports/english/AR_hzpbulbuley_1920.pdf), [Incredible India](https://incredibleindia.gov.in/en/sikkim/gangtok/himalayan-zoological-park)
 - Gonjang Monastery: [Government of Sikkim](https://www.sikkimeccl.gov.in/History/Monasteries/East/TinkyeGonjang.aspx)
 - Ropeway: [Darjeeling Tourism](https://www.darjeeling-tourism.com/darj_000102.htm)
+
+- Dress: Wikipedia on the [kho](https://en.wikipedia.org/wiki/Kho_(Bhutia_dress)), [dumpra](https://en.wikipedia.org/wiki/Dumpra) and [dumdyam](https://en.wikipedia.org/wiki/Dumdyam), [Costumes of Sikkim](https://www.indianetzone.com/costumes_sikkim), [Gangtok District](https://gangtokdistrict.nic.in/?p=25213)
 
 The Legislative Assembly and Four Harmonious Friends cards are from general knowledge and have not been checked against a source.
 
