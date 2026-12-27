@@ -1,15 +1,17 @@
 // Other road users: cars that keep left and follow the streets, and people who get out of the way.
 import * as THREE from 'three';
 import { FOOT, dice, trafficLinks, verts, ways } from './map.js';
-import { paintwork, personParts, traffic as KINDS } from './models.js';
+import { paintwork, personParts, walking, traffic as KINDS } from './models.js';
 import { glowMaterial } from './town.js';
 
 const rnd = dice(42), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(0, 0, 0, 'YXZ'), V = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
 const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 
+const SEEN = matchMedia('(pointer: coarse)').matches ? 260 : 420; // metres
+
 export class Traffic {
   constructor(scene, count = 84) {
-    this.cars = [];
+    this.cars = []; this.meshes = [];
     const starts = trafficLinks.map((l, i) => (l.length ? i : -1)).filter((i) => i >= 0);
     this.glow = glowMaterial('#ffe2a8');
     this.beams = new THREE.InstancedMesh(new THREE.PlaneGeometry(5, 11).rotateX(-Math.PI / 2).translate(0, 0.16, 7), this.glow, count);
@@ -19,11 +21,12 @@ export class Traffic {
       const n = Math.round(count * k.share), mesh = new THREE.InstancedMesh(k.geo(), paintwork, n);
       mesh.castShadow = true;
       mesh.frustumCulled = false;
-      scene.add(mesh);
+      scene.add(mesh); this.meshes.push(mesh);
       for (let i = 0; i < n && this.cars.length < count; i++) {
-        if (k.tint) mesh.setColorAt(i, new THREE.Color(k.tint[(rnd() * k.tint.length) | 0]));
+        const tint = k.tint && new THREE.Color(k.tint[(rnd() * k.tint.length) | 0]);
+        if (tint) mesh.setColorAt(i, tint);
         const a = starts[(rnd() * starts.length) | 0], b = trafficLinks[a][(rnd() * trafficLinks[a].length) | 0], p = verts[a];
-        this.cars.push({ name, mesh, i, a, b, t: 0, r: k.r, v: 5, cruise: 5.5 + rnd() * 4 + (name === 'bike' ? 2 : 0), x: p[0], y: p[2], z: p[1], yaw: Math.atan2(verts[b][0] - p[0], verts[b][1] - p[1]), pitch: 0, kx: 0, kz: 0, wait: 0, stun: 0 });
+        this.cars.push({ name, mesh, tint, a, b, t: 0, r: k.r, v: 5, cruise: 5.5 + rnd() * 4 + (name === 'bike' ? 2 : 0), x: p[0], y: p[2], z: p[1], yaw: Math.atan2(verts[b][0] - p[0], verts[b][1] - p[1]), pitch: 0, kx: 0, kz: 0, wait: 0, stun: 0 });
       }
     }
   }
@@ -42,7 +45,9 @@ export class Traffic {
   update(dt, player, onHonk) {
     let bump = null;
     const px = player.pos.x, pz = player.pos.z, py = player.pos.y, pr = 0.55;
-    this.cars.forEach((c, n) => {
+    for (const m of this.meshes) m.count = 0;
+    this.beams.count = 0;
+    this.cars.forEach((c) => {
       let A = verts[c.a], B = verts[c.b], len = Math.hypot(B[0] - A[0], B[1] - A[1]) || 0.1;
       const hx = Math.sin(c.yaw), hz = Math.cos(c.yaw);
       let want = c.cruise * (B[3] < 5.5 ? 0.7 : 1);
@@ -87,11 +92,13 @@ export class Traffic {
       }
       const lean = c.name === 'bike' ? THREE.MathUtils.clamp(-turn(c.yaw, Math.atan2(ux, uz)) * 1.2, -0.4, 0.4) : 0;
       M.compose(V.set(c.x, c.y + 0.03, c.z), Q.setFromEuler(E.set(c.pitch, c.yaw, lean)), ONE);
-      c.mesh.setMatrixAt(c.i, M);
-      this.beams.setMatrixAt(n, M);
-      c.mesh.instanceMatrix.needsUpdate = true;
+      if (Math.hypot(c.x - px, c.z - pz) > SEEN) return;
+      const slot = c.mesh.count++; // only cars near enough to see are drawn
+      c.mesh.setMatrixAt(slot, M); if (c.tint) c.mesh.setColorAt(slot, c.tint);
+      this.beams.setMatrixAt(this.beams.count++, M);
       void run;
     });
+    for (const m of this.meshes) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
     this.beams.instanceMatrix.needsUpdate = true;
     return bump;
   }
@@ -102,20 +109,24 @@ const SHIRTS = ['#c0392b', '#2f6f8f', '#e0b23a', '#3f7f56', '#efeadd', '#7a4a78'
 export class People {
   constructor(scene, count = 150) {
     // Mostly on MG Marg, the rest on footpaths and quiet lanes
-    const paths = ways.filter((w) => w.v.length > 5 && (FOOT.has(w.k) || w.k === 'pedestrian' || w.k === 'living_street'));
+    const paths = ways.filter((w) => w.v.length > 5 && ((FOOT.has(w.k) && w.k !== 'trail') || w.k === 'pedestrian' || w.k === 'living_street'));
     const mall = paths.filter((w) => w.n === 'Mahatma Gandhi Marg'), all = mall.length ? mall : paths;
     const { body, rest } = personParts();
-    this.body = new THREE.InstancedMesh(body, paintwork, count);
-    this.rest = new THREE.InstancedMesh(rest, paintwork, count);
+    this.body = new THREE.InstancedMesh(body, walking, count);
+    this.rest = new THREE.InstancedMesh(rest, walking, count);
+    this.stride = new THREE.InstancedBufferAttribute(new Float32Array(count), 1);
+    body.setAttribute('stride', this.stride); rest.setAttribute('stride', this.stride);
     this.list = Array.from({ length: count }, (_, i) => {
       const w = i < count * 0.55 ? all[i % all.length] : paths[(rnd() * paths.length) | 0];
-      this.body.setColorAt(i, new THREE.Color(SHIRTS[(rnd() * SHIRTS.length) | 0]));
-      return { w, s: rnd() * (w.v.length - 1.01), dir: rnd() < 0.5 ? 1 : -1, v: 0.7 + rnd() * 0.7, off: (rnd() < 0.5 ? -1 : 1) * (0.08 + rnd() * 0.31), dodge: 0, hop: 0, phase: rnd() * 6, size: 0.9 + rnd() * 0.2 };
+      const shirt = new THREE.Color(SHIRTS[(rnd() * SHIRTS.length) | 0]);
+      this.body.setColorAt(i, shirt);
+      return { w, shirt, s: rnd() * (w.v.length - 1.01), dir: rnd() < 0.5 ? 1 : -1, v: 0.7 + rnd() * 0.7, off: (rnd() < 0.5 ? -1 : 1) * (0.08 + rnd() * 0.31), dodge: 0, hop: 0, phase: rnd() * 6, size: 0.9 + rnd() * 0.2 };
     });
     for (const m of [this.body, this.rest]) { m.castShadow = true; m.frustumCulled = false; scene.add(m); }
   }
   update(dt, time, player) {
-    this.list.forEach((p, i) => {
+    let shown = 0;
+    this.list.forEach((p) => {
       const n = p.w.v.length - 1;
       let k = Math.min(n - 1, p.s | 0);
       const A = verts[p.w.v[k]], B = verts[p.w.v[k + 1]], len = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1, t = p.s - k;
@@ -135,12 +146,17 @@ export class People {
       else { p.ox = (p.ox ?? 0) * Math.exp(-0.8 * dt); p.oz = (p.oz ?? 0) * Math.exp(-0.8 * dt); }
       if (p.hop) { p.hop += dt * 2.6; if (p.hop > 1) p.hop = 0; }
       x += p.ox ?? 0; z += p.oz ?? 0;
-      y += Math.sin(p.hop * Math.PI) * 0.7 + Math.abs(Math.sin(time * 5 * p.v + p.phase)) * 0.05 + 0.05;
+      y += Math.sin(p.hop * Math.PI) * 0.7 + Math.abs(Math.cos(p.step ?? 0)) * 0.03 - 0.01;
       const yaw = p.dodge ? Math.atan2(-ex, -ez) : Math.atan2(ux * p.dir, uz * p.dir);
-      M.compose(V.set(x, y, z), Q.setFromEuler(E.set(0, yaw, Math.sin(time * 5 * p.v + p.phase) * 0.04)), ONE.setScalar(p.size));
-      this.body.setMatrixAt(i, M); this.rest.setMatrixAt(i, M);
+      M.compose(V.set(x, y, z), Q.setFromEuler(E.set(0, yaw, Math.sin(p.step ?? 0) * 0.02)), ONE.setScalar(p.size));
+      if (Math.hypot(x - player.pos.x, z - player.pos.z) > SEEN * 0.5) return;
+      const i = shown++;
+      this.stride.setX(i, (p.step = (p.step ?? p.phase) + dt * p.v * (p.dodge ? 9 : 5.6)));
+      this.body.setMatrixAt(i, M); this.rest.setMatrixAt(i, M); this.body.setColorAt(i, p.shirt);
     });
+    this.body.count = this.rest.count = shown; this.body.instanceColor.needsUpdate = true;
     ONE.setScalar(1);
+    this.stride.needsUpdate = true;
     this.body.instanceMatrix.needsUpdate = this.rest.instanceMatrix.needsUpdate = true;
   }
 }

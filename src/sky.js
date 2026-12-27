@@ -1,5 +1,6 @@
 // Time of day, weather haze, and the real hills beyond the town out to Kangchenjunga.
 import * as THREE from 'three';
+import { air as shine, dress } from './skins.js';
 import { bounds, dice, grid, hills } from './map.js';
 
 const C = (c) => new THREE.Color(c);
@@ -69,7 +70,8 @@ export function createSky(scene) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
   g.setIndex(idx);
-  const land = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide }));
+  g.computeVertexNormals();
+  const land = new THREE.Mesh(g, dress(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'hills'));
   land.frustumCulled = false;
   const backSun = new THREE.DirectionalLight(), backAir = new THREE.HemisphereLight();
   back.fog = new THREE.FogExp2('#fff', 1 / 95000);
@@ -104,10 +106,11 @@ export function createSky(scene) {
       toSun.set(Math.cos(w), Math.sin(w) * 0.95, 0.42).normalize();
       this.night = 1 - THREE.MathUtils.smoothstep(toSun.y, -0.12, 0.13);
       if (toSun.y > 0.02) dir.copy(toSun).setY(Math.max(0.16, toSun.y)).normalize(); else dir.set(-0.45, 0.6, 0.4).normalize();
+      shine.zenith.value.copy(zenith); shine.horizon.value.copy(horizon);
       dome.material.uniforms.night.value = this.night;
       dome.material.uniforms.time.value = time;
       for (const l of [sun, backSun]) { l.color.copy(light); l.intensity = lerp(4) * 1.35; }
-      for (const l of [air, backAir]) { l.color.copy(zenith).lerp(horizon, 0.6).lerp(C('#ffffff'), 0.35); l.groundColor.copy(horizon).multiplyScalar(0.55); l.intensity = lerp(5) * 1.3; }
+      for (const l of [air, backAir]) { l.color.copy(zenith).lerp(horizon, 0.6).lerp(C('#ffffff'), 0.35); l.groundColor.copy(horizon).multiplyScalar(0.55); l.intensity = lerp(5) * 1.55; }
       backSun.position.copy(dir);
       // Snap the shadow area to whole steps so edges don't shimmer.
       const s = 170 / 2048 * 8;

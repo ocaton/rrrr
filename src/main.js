@@ -214,7 +214,7 @@ function follow(dt, time) {
 }
 
 // ---------- Readouts ----------
-const NAMES = { steps: 'Stairway', footway: 'Footpath', path: 'Footpath', service: 'Service lane', pedestrian: 'Pedestrian street', trunk: 'National Highway', primary: 'Main road', secondary: 'Main road' };
+const NAMES = { steps: 'Stairway', trail: 'Dirt trail', footway: 'Footpath', path: 'Footpath', service: 'Service lane', pedestrian: 'Pedestrian street', trunk: 'National Highway', primary: 'Main road', secondary: 'Main road' };
 const spots = [...places.filter((p) => !['bank', 'travel_agency', 'taxi'].includes(p[1])).map((p) => [p[0], p[2], p[3], 20]), ...LANDMARKS.map((l) => [l.name, l.x, l.z, l.r])];
 let lastPlace = '', placeAge = 9;
 function drawText(dt) {
@@ -226,7 +226,7 @@ function drawText(dt) {
   if ((cardAge += dt) > 11) $('#card').classList.remove('on');
   if (racing.race && !racing.over) {
     $('#race b').textContent = ordinal(racing.place); $('#race span').textContent = clock(racing.time);
-    $('#race i').style.transform = `scaleX(${(racing.progress / racing.race.length).toFixed(3)})`;
+    $('#race i').style.transform = `scaleX(${racing.progress.toFixed(3)})`;
   }
   offer = racing.nearStart();
   $('#offer').hidden = !offer;
@@ -268,16 +268,17 @@ function raceNews(list) {
   for (const n of list) {
     if (n.count) { shout(String(n.count), n.count === 3 ? racing.race.about : ''); chime([392]); }
     if (n.go) { shout('Go!', '', 'good'); chime([784]); }
-    if (n.gate) { chime([659, 880], 0.07); player.energy = Math.min(1, player.energy + 0.12); }
+    if (n.gate) { shout('Halfway', 'Now for the chorten', 'good'); chime([659, 880]); player.energy = 1; }
+    if (n.cut) { shout('Short cut', `${n.cut} m saved`, 'good'); chime([659, 784, 988]); player.energy = Math.min(1, player.energy + 0.2); }
     if (n.shoved) thud(4);
-    if (n.lost) shout('Off the route', touch ? 'Tap Reset to go back' : 'Press R to go back');
+    if (n.lost) shout('Going the long way', touch ? 'Tap Reset to go back' : 'Press R to go back');
     if (n.back) snap = true;
     if (n.finish) {
-      const { place, time } = n.finish, id = racing.race.id, old = saved.best[id];
+      const { place, time, cuts } = n.finish, id = racing.race.id, old = saved.best[id];
       saved.best[id] = Math.min(old ?? 1e9, time); saved.place[id] = Math.min(saved.place[id] ?? 9, place); save();
       $('#race').hidden = true; $('#result').hidden = false;
       $('#result h2').textContent = place === 1 ? 'You won' : `${ordinal(place)} of 6`;
-      $('#result p').textContent = `${racing.race.name} in ${clock(time)}. ${!old ? 'First time down.' : time < old ? `${(old - time).toFixed(1)} s faster than your best.` : `Your best is ${clock(old)}.`}`;
+      $('#result p').textContent = `${racing.race.name} in ${clock(time)}. ${!old ? 'First time down.' : time < old ? `${(old - time).toFixed(1)} s faster than your best.` : `Your best is ${clock(old)}.`}${cuts ? ` ${cuts} short cut${cuts > 1 ? 's' : ''} taken.` : ''}`;
       chime(place === 1 ? [523, 659, 784, 1047, 1319] : [523, 659, 784]);
       if (!touch) $('#next').focus({ preventScroll: true });
     }

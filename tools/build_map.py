@@ -83,8 +83,8 @@ near = Heights(15, SOUTH - .004, WEST - .004, NORTH + .004, EAST + .004, blur=3.
 
 # ---------- Streets ----------
 WIDTH = {'trunk': 9.5, 'primary': 9.5, 'secondary': 9, 'tertiary': 8, 'unclassified': 7, 'residential': 6.5,
-         'living_street': 6.5, 'service': 5.5, 'pedestrian': 10, 'footway': 3.4, 'path': 3.2, 'steps': 3.4}
-FOOT = {'footway', 'path', 'steps'}
+         'living_street': 6.5, 'service': 5.5, 'pedestrian': 10, 'footway': 3.4, 'path': 3.2, 'steps': 3.4, 'trail': 3}
+FOOT = {'footway', 'path', 'steps', 'trail'}
 MALL, MALL_WIDTH = 'Mahatma Gandhi Marg', 19  # mapped buildings on either side stand about 20 m apart
 MALL_SOUTH = 1436359674  # its southern half has no name on the map
 wide = lambda w: MALL_WIDTH if w['n'] == MALL else WIDTH[w['k']]
@@ -99,7 +99,7 @@ inside = lambda x, z: X0 + 2 < x < X1 - 2 and Z0 + 2 < z < Z1 - 2
 for e in elements:
     t = e.get('tags', {})
     kind = t.get('highway')
-    if e['type'] != 'way' or kind not in WIDTH: continue
+    if e['type'] != 'way' or kind not in WIDTH or kind == 'trail': continue
     pts = [to_xz(p['lat'], p['lon']) for p in e['geometry']]
     if t.get('area') == 'yes':
         plazas.append(pts)
@@ -117,7 +117,7 @@ for e in elements:
         if inside(x, z): run.append(vertex(x, z, e['nodes'][i]))
         elif run: run = []; runs.append(run)
     for r in runs:
-        if len(r) > 1: ways.append({'k': kind, 'n': MALL if e['id'] == MALL_SOUTH else t.get('name', ''), 'v': r, 'one': t.get('oneway') == 'yes'})
+        if len(r) > 1: ways.append({'k': kind, 'n': MALL if e['id'] == MALL_SOUTH else t.get('name', ''), 'v': r, 'one': t.get('oneway') == 'yes', **({'south': True} if e['id'] == MALL_SOUTH else {})})
 
 P = np.array(verts)
 def neighbours(select):
@@ -167,7 +167,7 @@ for e in elements:
 # Settle MG Marg midway between the real buildings that face it.
 real_all = STRtree([p for p, _ in real])
 for w in ways:
-    if w['n'] != MALL: continue
+    if w['n'] != MALL or w.get('south'): continue
     v, shift = w['v'], np.zeros((len(w['v']), 2))
     for i in range(1, len(v) - 1):
         d = P[v[i + 1]] - P[v[i - 1]]
@@ -180,6 +180,72 @@ for w in ways:
         shift[i] = side * np.clip((gap[0] - gap[1]) / 2, -4, 4)
     for _ in range(12): shift[1:-1] = (shift[:-2] + shift[1:-1] * 2 + shift[2:]) / 4
     P[v] += shift
+# The southern half runs under a road's retaining wall. Keep the wall side fixed, nudge the road
+# away a little, and open the walkway out towards the buildings on the other side.
+slim = set()
+for w in ways:
+    if not w.pop('south', False): continue
+    v, before = w['v'], P.copy()
+    beside = {j for o in ways if o is not w and o['k'] not in FOOT and o['n'] != MALL for j in o['v'] if j not in v}
+    beside = np.array(sorted(j for j in beside if np.hypot(*(before[v] - before[j]).T).min() < 14))
+    shift = np.zeros((len(v), 2))
+    for i in range(1, len(v) - 1):
+        near_road = beside[np.hypot(*(before[beside] - before[v[i]]).T).argmin()]
+        d = before[v[i + 1]] - before[v[i - 1]]
+        out = np.array([d[1], -d[0]]) / (np.hypot(*d) or 1)
+        if out @ (before[near_road] - before[v[i]]) > 0: out = -out
+        ray = LineString([before[v[i]], before[v[i]] + out * 14])
+        gap = min([real[k][0].distance(Point(before[v[i]])) for k in real_all.query(ray, predicate='intersects')], default=14)
+        shift[i] = out * (min(gap, 14) - 4.5) / 2
+    for _ in range(6): shift[1:-1] = (shift[:-2] + shift[1:-1] * 2 + shift[2:]) / 4
+    P[v] += shift
+    for j in beside:
+        k = v[int(np.hypot(*(before[v] - before[j]).T).argmin())]
+        d = before[j] - before[k]; l = np.hypot(*d)
+        if l < 9.5: P[j] += d / l * 1.5 * min(1, (9.5 - l) / 2); slim.add(int(j))
+
+# Dirt trails: made-up short cuts straight down the slope wherever streets loop the long way round.
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import dijkstra
+edges = np.array([(a, b) for a, nb in enumerate(nb_all) for b in nb])
+length = np.hypot(*(P[edges[:, 0]] - P[edges[:, 1]]).T) + .01
+graph = coo_matrix((length, edges.T), shape=(len(P), len(P))).tocsr()
+way_lines = [LineString(P[w['v']]) for w in ways]
+way_tree, solid, fields = STRtree(way_lines), STRtree([p.buffer(2) for p, _ in real]), unary_union([poly(e['geometry']) for e in elements if e['type'] == 'way' and e.get('tags', {}).get('leisure') in ('stadium', 'pitch', 'playground') and len(e['geometry']) > 3] + [Point(-884, 1386).buffer(14)])
+on_net = np.array([i for i, nb in enumerate(nb_all) if nb])
+starts, net_kd, options = on_net[::3], cKDTree(P[on_net]), []
+for part_ in np.array_split(starts, 12):
+    far = dijkstra(graph, indices=part_, limit=700)
+    for r, a in enumerate(part_):
+        for b in on_net[net_kd.query_ball_point(P[a], 80)]:
+            flat_d, drop = float(np.hypot(*(P[a] - P[b]))), H[a] - H[b]
+            if flat_d < 18 or drop < 5 or not .16 < drop / flat_d < .6: continue
+            saved = min(far[r, b], 700) - flat_d
+            if saved > 90 and saved > flat_d * 1.8: options.append((saved - flat_d * .6, int(a), int(b), flat_d))
+options.sort(reverse=True)
+trails, mids, tips = 0, [], []
+for score, a, b, flat_d in options:
+    if trails >= 150: break
+    mid = (P[a] + P[b]) / 2
+    if any(np.hypot(*(mid - m)) < 32 for m in mids) or any(np.hypot(*(P[q] - t)) < 16 for q in (a, b) for t in tips): continue
+    d = (P[b] - P[a]) / flat_d; side = np.array([d[1], -d[0]])
+    n = max(4, round(flat_d / 5)); sway = random.choice((-1, 1)) * min(3.2, flat_d * .07)
+    pts = [P[a] + (P[b] - P[a]) * k / n + side * math.sin(k / n * math.pi * 2) * sway for k in range(n + 1)]
+    line = LineString(pts)
+    if len(solid.query(line, predicate='intersects')) or line.intersects(fields): continue
+    inner = LineString(pts[1:-1]) if n > 3 else line
+    if len(way_tree.query(inner, predicate='dwithin', distance=2.2)): continue
+    hs = np.linspace(H[a], H[b], n + 1); q = np.array(pts)
+    if np.abs(near.at(q[:, 0], q[:, 1]) - hs).max() > 5: continue
+    ids_ = [a] + list(range(len(P), len(P) + n - 1)) + [b]
+    P = np.vstack([P, q[1:-1]]); H = np.append(H, hs[1:-1]); H0 = np.append(H0, hs[1:-1])
+    ways.append({'k': 'trail', 'n': '', 'v': ids_, 'one': False})
+    mids.append(mid); tips += [P[a], P[b]]; trails += 1
+verts = P.tolist()
+nb_all = neighbours(lambda w: True)
+nb_drive = neighbours(lambda w: w['k'] not in FOOT)
+print(trails, 'trails from', len(options), 'options')
+
 drive_lines = [LineString(P[w['v']]) for w in ways if w['k'] not in FOOT]
 line_tree = STRtree(drive_lines)
 def road_gap(p): return p.distance(drive_lines[line_tree.nearest(p)])
@@ -269,8 +335,9 @@ for w in ways:
             for o in ways:
                 if o is w or o['k'] in FOOT or o['n'] == MALL: continue
                 q = P[o['v']]; e = np.hypot(*(q - P[i]).T); k = int(e.argmin())
-                if e[k] < 16 and abs(H[o['v'][k]] - H[i]) > .6: room = min(room, 2 * (e[k] - WIDTH[o['k']] / 2 - .4))
+                if e[k] < 16 and abs(H[o['v'][k]] - H[i]) > .6: room = min(room, 2 * (e[k] - (6 if int(o['v'][k]) in slim else WIDTH[o['k']]) / 2 - .4))
         W[i] = max(W[i], max(3 if w['k'] in FOOT else 4.8, room))
+for j in slim: W[j] = min(W[j], 6)
 for _ in range(4): W = np.array([min(W[i], .5 * W[i] + .5 * np.mean([W[j] for j in nb])) if (nb := nb_all[i]) else W[i] for i in range(len(P))])
 
 # ---------- Ground ----------

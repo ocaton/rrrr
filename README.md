@@ -2,6 +2,8 @@
 
 Race a mountain bike down the real stairways, lanes and streets of Gangtok, in the browser. Built with Three.js.
 
+In a race only the finish counts. The yellow line is the safe way down; stairways and dirt trails cut the corners it goes round.
+
 Play it: https://ocaton.github.io/rrrr/
 
 ```bash
@@ -29,7 +31,7 @@ Hold a direction while you press E: left or right spins, down is a backflip, up 
 
 ## What is real
 
-The streets, stairways, ropeway line, place names and about 1,100 building outlines come from OpenStreetMap. The hills come from open elevation data, out to Kangchenjunga (snow peaks are drawn a little taller than life).
+The streets, stairways, ropeway line, place names and about 1,100 building outlines come from OpenStreetMap. The hills come from open elevation data, out to Kangchenjunga (snow peaks are drawn a little taller than life). The dirt trails are invented for the game and are not real paths. All surface textures are painted in code (`src/skins.js`).
 
 Building heights, colours and shopfronts are made up, and so are about 3,300 extra buildings, added where the map has no outlines yet. Landmarks are modelled from written descriptions, not from photographs. Do Drul Chorten is not on the source map, so its position is approximate. Paths are slightly wider than in life so they are fun to ride.
 

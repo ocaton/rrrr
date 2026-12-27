@@ -6,7 +6,7 @@ const bytes = (s) => {
   return new Int16Array(b.buffer);
 };
 
-export const FOOT = new Set(['footway', 'path', 'steps']);
+export const FOOT = new Set(['footway', 'path', 'steps', 'trail']);
 export const grid = { ...raw.grid, h: Float32Array.from(bytes(raw.grid.h), (v) => v / 20) };
 export const hills = { ...raw.hills, h: bytes(raw.hills.h) };
 export const { v: verts, ways, places, cable, flats, parks } = raw;
@@ -179,7 +179,9 @@ export function surface(x, z, y) {
   eachStreet(x, z, 0.35, (w, sh, d, hw, line) => {
     if (sh > y + STEP || sh < g - 1) return;
     // The upper street wins; where streets join, the one whose centre is closest.
-    if (!best || sh > best.sh + 1.6 || (sh > best.sh - 1.6 && d < best.d)) best = { sh, d, w, line };
+    // Out in the road itself, the road wins: stairs that set off alongside it are drawn tucked underneath.
+    const now = { sh, d: d + (FOOT.has(w.k) ? 0 : d < hw * 0.7 ? -9 : 0), w, line };
+    if (!best || sh > best.sh + 1.45 || (sh > best.sh - 1.45 && now.d < best.d)) best = now;
   });
   if (best) { h = best.sh; way = best.w; }
   if (way) for (const r of rampSquares.at(x, z)) {
@@ -240,14 +242,21 @@ export function nearestStreet(x, z, y) {
   return { x: verts[best][0], z: verts[best][1], y: verts[best][2], yaw: Math.atan2((b[0] - a[0]) * down, (b[1] - a[1]) * down), i: best };
 }
 
-// Finding a way through town, for the races: happy to take stairs, reluctant to climb.
+// Finding a way through town, for the races
 const joins = verts.map(() => []);
 for (const w of ways) for (let i = 1; i < w.v.length; i++) {
   const a = w.v[i - 1], b = w.v[i], d = Math.hypot(verts[a][0] - verts[b][0], verts[a][1] - verts[b][1]);
   joins[a].push([b, d, w]); joins[b].push([a, d, w]);
 }
-export function findRoute(from, to, footCost) {
-  const cost = new Map([[from, 0]]), back = new Map(), heap = [[0, from]], done = new Set();
+/** Seconds or so to ride one piece of street from a to b, given how keen you are on each kind. */
+const effort = (a, b, d, w, taste) => {
+  const fall = (verts[a][2] - verts[b][2]) / Math.max(d, 0.5), v = fall > 0 ? 9 + Math.min(8, fall * 18) : Math.max(2.5, 9 + fall * 32);
+  return (d / v) * (w.k === 'trail' ? taste.trail : FOOT.has(w.k) ? taste.foot : 1);
+};
+/** From everywhere at once: the time left to `to`, the next corner to head for, and the metres left that way. */
+export function waysTo(to, taste) {
+  const cost = new Float32Array(verts.length).fill(1e9), next = new Int32Array(verts.length).fill(-1), metres = new Float32Array(verts.length).fill(1e9), heap = [[0, to]], done = new Uint8Array(verts.length);
+  cost[to] = metres[to] = 0;
   const push = (e) => { let i = heap.push(e) - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
   const pop = () => {
     const top = heap[0], last = heap.pop();
@@ -255,16 +264,21 @@ export function findRoute(from, to, footCost) {
     return top;
   };
   while (heap.length) {
-    const [d, u] = pop();
-    if (u === to) break;
-    if (done.has(u)) continue;
-    done.add(u);
-    for (const [v, len, w] of joins[u]) {
-      const c = d + len * (FOOT.has(w.k) ? footCost : 1) + Math.max(0, verts[v][2] - verts[u][2]) * 7;
-      if (c < (cost.get(v) ?? 1e9)) { cost.set(v, c); back.set(v, u); push([c, v]); }
+    const [, u] = pop();
+    if (done[u]) continue;
+    done[u] = 1;
+    for (const [v, d, w] of joins[u]) {
+      const c = cost[u] + effort(v, u, d, w, taste);
+      if (c < cost[v]) { cost[v] = c; next[v] = u; metres[v] = metres[u] + d; push([c, v]); }
     }
   }
-  const out = [to];
-  while (out[0] !== from) { const p = back.get(out[0]); if (p === undefined) return null; out.unshift(p); }
-  return out;
+  return { cost, next, metres };
+}
+const corners = new Squares(12);
+verts.forEach((v, i) => { if (joins[i].length) corners.add(i, v[0], v[1]); });
+/** The street corner a rider is at, or -1 when well away from any street. */
+export function cornerNear(x, y, z, reach = 16) {
+  let best = -1, bd = 1e9;
+  for (const i of corners.near(x, z, reach)) { const v = verts[i], d = (v[0] - x) ** 2 + (v[1] - z) ** 2 + ((v[2] - y) * 1.6) ** 2; if (d < bd) { bd = d; best = i; } }
+  return best;
 }

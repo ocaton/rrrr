@@ -17,7 +17,7 @@ sheet.width = (bounds.x1 - bounds.x0) * K; sheet.height = (bounds.z1 - bounds.z0
   const roads = ways.filter((w) => !FOOT.has(w.k));
   for (const w of roads) draw(w, '#20261f', (w.k === 'service' ? 5 : 8) + 2.5);
   for (const w of roads) draw(w, w.k === 'pedestrian' ? '#e8b48c' : ['trunk', 'primary'].includes(w.k) ? '#f0ead6' : '#c4c6bd', w.k === 'service' ? 5 : 8);
-  for (const w of ways) if (FOOT.has(w.k)) { draw(w, '#20261f', 4.5); draw(w, w.k === 'steps' ? '#8fd3ff' : '#d9c79a', 2.8, w.k === 'steps' ? [3, 4] : []); }
+  for (const w of ways) if (FOOT.has(w.k)) { draw(w, '#20261f', 4.5); draw(w, w.k === 'steps' ? '#8fd3ff' : w.k === 'trail' ? '#ff9f43' : '#d9c79a', 2.8, w.k === 'steps' ? [3, 4] : w.k === 'trail' ? [6, 5] : []); }
   g.setLineDash([12, 8]); g.strokeStyle = '#e2564a'; g.lineWidth = 2;
   for (const c of cable) { g.beginPath(); for (const p of c) g.lineTo(X(p[0]), Z(p[1])); g.stroke(); }
 }
@@ -31,8 +31,8 @@ function blip(g, x, y, kind, r) {
   else { g.rotate(Math.PI / 4); g.rect(-r * 0.68, -r * 0.68, r * 1.36, r * 1.36); g.fillStyle = kind === 'found' ? '#7fd08a' : '#fff'; g.fill(); g.stroke(); }
   g.restore();
 }
-function route(g, race, from, X, Z, width) {
-  for (const [c, w] of [['#4a3300', width * 1.5], ['#ffd02e', width]]) { g.strokeStyle = c; g.lineWidth = w; g.lineJoin = g.lineCap = 'round'; g.beginPath(); for (let i = from; i < race.pts.length; i += 2) g.lineTo(X(race.pts[i].x), Z(race.pts[i].z)); g.stroke(); }
+function route(g, pts, X, Z, width) {
+  for (const [c, w] of [['#4a3300', width * 1.5], ['#ffd02e', width]]) { g.strokeStyle = c; g.lineWidth = w; g.lineJoin = g.lineCap = 'round'; g.beginPath(); for (const p of pts) g.lineTo(X(p.x), Z(p.z)); g.stroke(); }
 }
 function rider(g, x, y, a, r) {
   g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = r * 0.28; g.lineJoin = 'round';
@@ -49,7 +49,7 @@ export function drawRadar(player, racing, traffic, found, dt) {
   rg.fillStyle = '#2c372f'; rg.fillRect(0, 0, W, H);
   rg.save(); rg.translate(cx, cy); rg.rotate(a); rg.scale(k / K, k / K);
   rg.drawImage(sheet, (bounds.x0 - x) * K, (bounds.z0 - z) * K);
-  if (racing.race && !racing.over) route(rg, racing.race, racing.index, (v) => (v - x) * K, (v) => (v - z) * K, 6.5);
+  if (racing.race && !racing.over) route(rg, racing.path.map((i) => ({ x: verts[i][0], z: verts[i][1] })), (v) => (v - x) * K, (v) => (v - z) * K, 6);
   rg.fillStyle = '#8fb6d6';
   for (const t of traffic.cars) if (Math.abs(t.x - x) < 200 && Math.abs(t.z - z) < 200) { rg.beginPath(); rg.arc((t.x - x) * K, (t.z - z) * K, 3.4, 0, 7); rg.fill(); }
   rg.restore();
@@ -65,7 +65,7 @@ export function drawRadar(player, racing, traffic, found, dt) {
   if (!racing.race) for (const r of RACES) put(r.pts[0].x, r.pts[0].z, 'race', 13, Math.hypot(r.pts[0].x - x, r.pts[0].z - z) < 700);
   else {
     for (const r of racing.crew) put(r.m.root.position.x, r.m.root.position.z, 'rival', 11, false);
-    if (!racing.over) { const g = racing.race.pts[racing.race.gates[racing.next]]; put(g.x, g.z, 'gate', 12, true); }
+    if (!racing.over) { const g = verts[racing.race.legs[racing.leg].to]; put(g[0], g[1], 'gate', 12, true); }
   }
   put(x, z - 5000, 'N', 13, true);
   rider(rg, cx, cy, 0, 14);
@@ -80,7 +80,7 @@ export function drawAtlas(canvas, player, racing, found, preview) {
   g.imageSmoothingQuality = 'high';
   g.drawImage(sheet, ox, oz, (bounds.x1 - bounds.x0) * k, (bounds.z1 - bounds.z0) * k);
   const shown = preview ?? racing.race;
-  if (shown) route(g, shown, 0, X, Z, 3.5 * dpr);
+  if (shown) route(g, shown.pts, X, Z, 3.5 * dpr);
   for (const l of LANDMARKS) blip(g, X(l.x), Z(l.z), found.has(l.id) ? 'found' : 'place', 6.5 * dpr);
   for (const r of RACES) blip(g, X(r.pts[0].x), Z(r.pts[0].z), 'race', 7.5 * dpr);
   rider(g, X(player.pos.x), Z(player.pos.z), Math.PI - player.yaw, 8 * dpr);

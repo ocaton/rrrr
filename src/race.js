@@ -1,41 +1,63 @@
 // Downhill races: routes through real stairs and lanes, rivals, gates and results.
 import * as THREE from 'three';
-import { findRoute, nearestStreet, verts } from './map.js';
+import { cornerNear, nearestStreet, verts, waysTo } from './map.js';
 import { cyclist } from './models.js';
 
+// Any way down counts. `via` is the one place a long race has to pass through.
 export const RACES = [
-  { id: 'steps', name: 'Palace Steps', from: [40, 240], to: [-275, 250], foot: 0.3, about: 'Tsuklakhang to Lal Bazaar', pace: 0.86 },
-  { id: 'ridge', name: 'Ridge Rush', from: [209, -345], to: [-275, 235], foot: 0.3, about: 'The Flower Centre to Lal Bazaar', pace: 0.9 },
-  { id: 'enchey', name: 'Enchey Drop', from: [500, -883], to: [-142, -215], foot: 0.3, about: 'The monastery to MG Marg', pace: 0.94 },
-  { id: 'ropeway', name: 'Beat the Ropeway', from: [-71, 528], to: [-750, 1177], foot: 0.3, about: 'Tashiling to Deorali', pace: 0.97 },
-  { id: 'bottom', name: 'Top to Bottom', from: [500, -883], to: [-884, 1386], foot: 0.3, about: 'Enchey to Do Drul Chorten', pace: 1 },
+  { id: 'steps', name: 'Palace Steps', stops: [[40, 240], [-275, 250]], about: 'Tsuklakhang to Lal Bazaar', pace: 0.86 },
+  { id: 'ridge', name: 'Ridge Rush', stops: [[209, -345], [-275, 235]], about: 'The Flower Centre to Lal Bazaar', pace: 0.9 },
+  { id: 'enchey', name: 'Enchey Drop', stops: [[500, -883], [-142, -215]], about: 'The monastery to MG Marg', pace: 0.94 },
+  { id: 'ropeway', name: 'Beat the Ropeway', stops: [[-71, 528], [-750, 1177]], about: 'Tashiling to Deorali', pace: 0.97 },
+  { id: 'bottom', name: 'Top to Bottom', stops: [[500, -883], [-162, -198], [-884, 1386]], about: 'Enchey to Do Drul Chorten', pace: 1 },
 ];
 const STEP = 3, G = 9.4;
-for (const r of RACES) {
-  const ids = findRoute(nearestStreet(...r.from).i, nearestStreet(...r.to).i, r.foot), raw = ids.map((i) => verts[i]);
-  // Even steps along the route, then the bend and slope at each one
+// The yellow line keeps to streets and stairs. Trails, and better stairs, are for you to find.
+const SAFE = { foot: 1.9, trail: 80 }, QUICK = { foot: 0.95, trail: 0.9 };
+const TASTES = [{ foot: 3, trail: 80 }, { foot: 1.1, trail: 20 }, { foot: 0.7, trail: 1 }, { foot: 0.9, trail: 0.65 }, { foot: 0.5, trail: 0.5 }];
+
+/** A route as even steps, with the bend, slope and time left at each one. */
+function line(ids, left) {
   const pts = [];
   let carry = 0;
-  for (let i = 1; i < raw.length; i++) {
-    const a = raw[i - 1], b = raw[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  for (let i = 1; i < ids.length; i++) {
+    const a = verts[ids[i - 1]], b = verts[ids[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]), l0 = left[i - 1], l1 = left[i];
     let d = carry;
-    for (; d < len; d += STEP) { const t = d / len; pts.push({ x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, y: a[2] + (b[2] - a[2]) * t, half: (a[3] + (b[3] - a[3]) * t) / 2 }); }
+    for (; d < len; d += STEP) { const t = d / len; pts.push({ x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, y: a[2] + (b[2] - a[2]) * t, half: (a[3] + (b[3] - a[3]) * t) / 2, left: l0 + (l1 - l0) * t }); }
     carry = d - len;
   }
   const at = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
   pts.forEach((p, i) => {
     const a = at(i - 2), b = at(i + 2), d = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-    p.yaw = Math.atan2(b.x - a.x, b.z - a.z); p.fall = (a.y - b.y) / d; p.s = i * STEP;
+    p.yaw = Math.atan2(b.x - a.x, b.z - a.z); p.fall = (a.y - b.y) / d;
   });
   pts.forEach((p, i) => {
     const a = at(i - 2).yaw, b = at(i + 2).yaw, k = Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a))) / (4 * STEP);
     p.limit = Math.min(19, Math.sqrt(13 / Math.max(k, 0.02)));
   });
   for (let i = pts.length - 2; i >= 0; i--) pts[i].limit = Math.min(pts[i].limit, Math.sqrt(pts[i + 1].limit ** 2 + 2 * 7 * STEP)); // brake in time
-  r.pts = pts; r.length = pts.length * STEP; r.drop = Math.round(pts[0].y - pts.at(-1).y);
-  const n = Math.max(4, Math.round(r.length / 120));
-  r.gates = Array.from({ length: n }, (_, i) => Math.round(((i + 1) / n) * (pts.length - 1)));
+  return pts;
 }
+/** Work a race out the first time it is needed. */
+function survey(r) {
+  if (r.legs) return r;
+  const ids = r.stops.map((s) => nearestStreet(...s).i), n = ids.length - 1;
+  r.legs = [];
+  for (let k = n - 1; k >= 0; k--) {
+    const quick = waysTo(ids[k + 1], QUICK), safe = waysTo(ids[k + 1], SAFE), later = r.legs[0];
+    r.legs.unshift({ to: ids[k + 1], quick, safe, extra: later ? later.extra + later.quick.cost[ids[k + 1]] : 0, metres: later ? later.metres + later.safe.metres[ids[k + 1]] : 0 });
+  }
+  r.along = (fields) => { // follow a set of directions from start to finish
+    const out = [ids[0]], left = [r.legs[0].extra + r.legs[0].quick.cost[ids[0]]];
+    r.legs.forEach((leg, k) => { let v = ids[k], guard = 0; while (v !== leg.to && guard++ < 4000) { v = fields[k].next[v]; if (v < 0) break; out.push(v); left.push(leg.extra + leg.quick.cost[v]); } });
+    return line(out, left);
+  };
+  r.pts = r.along(r.legs.map((l) => l.safe));
+  r.length = r.pts.length * STEP; r.drop = Math.round(r.pts[0].y - r.pts.at(-1).y); r.total = r.pts[0].left;
+  return r;
+}
+for (const r of RACES) survey(r);
+const linesFor = (r) => (r.lines ??= TASTES.map((t) => r.along(r.legs.map((l) => waysTo(l.to, t)))));
 
 const CREW = [['Pema', '#2f6f8f'], ['Karma', '#7a4a78'], ['Tshering', '#3f7f56'], ['Diki', '#e87c3a'], ['Nima', '#f0efe8']];
 export const ordinal = (n) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th');
@@ -77,30 +99,43 @@ export class Racing {
 
   start(race) {
     this.quit();
-    Object.assign(this, { race, time: 0, count: 3.4, next: 0, index: 0, best: 0, lost: 0, over: null, place: 6, finished: 0 });
+    Object.assign(this, { race, time: 0, count: 3.4, leg: 0, corner: -1, left: race.total, best: race.total, near: 1e9, lost: 0, over: null, place: 6, finished: 0, rode: 0, trip: null, cuts: 0, path: [] });
     this.showStarts(false);
-    const p = race.pts[0], pl = this.player, ang = race.pts[1].yaw;
+    const p = race.pts[0], pl = this.player, ang = race.pts[1].yaw, lines = linesFor(race);
     pl.place({ x: p.x, y: p.y, z: p.z, yaw: ang });
     pl.held = true; pl.energy = 0.6;
-    pl.rescue = () => { const q = race.pts[Math.min(race.pts.length - 2, this.index)]; return { x: q.x, y: q.y, z: q.z, yaw: q.yaw }; };
     this.crew.forEach((r, i) => {
-      Object.assign(r, { s: 5 + Math.floor(i / 2) * 3.2 + (i % 2), side: i % 2 ? 0.55 : -0.55, lane: (i % 2 ? 1 : -1) * 0.8, v: 0, down: 0, y: null, vy: 0, air: false, crank: i, done: 0, skill: race.pace * (0.9 + i * 0.045), shove: 0, yaw: ang, pitch: 0, lean: 0 });
+      const pts = lines[i];
+      Object.assign(r, { pts, s: 5 + Math.floor(i / 2) * 3.2 + (i % 2), lane: (i % 2 ? 1 : -1) * 0.8, v: 0, down: 0, y: null, vy: 0, air: false, crank: i, done: 0, skill: race.pace * (0.92 + i * 0.03), shove: 0, yaw: pts[1].yaw, pitch: 0, lean: 0, left: race.total });
       r.m.root.visible = true;
     });
     this.aimGate();
+    this.locate();
   }
   quit() {
     if (!this.race) return;
-    this.race = null; this.player.held = false; this.player.rescue = null;
+    this.race = null; this.player.held = false;
     this.gate.visible = this.arrows.visible = false;
     for (const r of this.crew) r.m.root.visible = false;
     this.showStarts(true);
   }
   aimGate() {
-    const p = this.race.pts[this.race.gates[this.next]], last = this.next === this.race.gates.length - 1;
-    this.gate.visible = true; this.gate.position.set(p.x, p.y - 0.5, p.z);
-    this.gate.scale.set(Math.max(3.2, p.half + 1), last ? 14 : 7, Math.max(3.2, p.half + 1));
+    const p = verts[this.race.legs[this.leg].to], last = this.leg === this.race.legs.length - 1, r = Math.max(5, p[3] / 2 + 1.5);
+    this.gate.visible = true; this.gate.position.set(p[0], p[2] - 0.5, p[1]);
+    this.gate.scale.set(r, last ? 26 : 16, r);
     this.gate.material.color.set(last ? '#ffffff' : '#ffd02e');
+  }
+  /** Where is the player, how long is left from here, and which way do the directions point? */
+  locate() {
+    const { race, player: pl } = this, leg = race.legs[this.leg], c = cornerNear(pl.pos.x, pl.pos.y, pl.pos.z);
+    if (c < 0 || leg.quick.cost[c] > 1e8) return;
+    const v = verts[c], off = Math.hypot(v[0] - pl.pos.x, v[1] - pl.pos.z);
+    this.left = leg.extra + leg.quick.cost[c] + off / 12;
+    this.metres = leg.metres + leg.safe.metres[c];
+    if (c === this.corner) return;
+    this.corner = c;
+    this.path = [c];
+    for (let q = c, n = 0; q !== leg.to && n < 4000; n++) { q = leg.safe.next[q]; if (q < 0) break; this.path.push(q); }
   }
   /** Kick the closest rival. Returns their name, or null. */
   kick() {
@@ -113,61 +148,63 @@ export class Racing {
     best.down = 2.6;
     return best.name;
   }
-  get progress() { return this.race ? this.index * STEP : 0; }
+  get progress() { return this.race ? THREE.MathUtils.clamp(1 - this.left / this.race.total, 0, 1) : 0; }
 
-  /** Moves the race on. Returns events: count, go, gate, shoved, finish. */
+  /** Moves the race on. Returns events: count, go, gate, cut, shoved, lost, finish. */
   update(dt, time) {
     this.gate.material.opacity = 0.6 + Math.sin(time * 5) * 0.15;
     for (const s of this.starts) s.m.material.opacity = 0.5 + Math.sin(time * 3) * 0.12;
     const { race, player: pl } = this, out = [];
     if (!race) return out;
-    const { pts, gates } = race;
     if (this.count > 0) {
       const was = Math.ceil(this.count);
       this.count -= dt;
       if (this.count <= 0) { pl.held = false; out.push({ go: true }); } else if (Math.ceil(this.count) !== was || was === 4) out.push({ count: Math.ceil(this.count) });
     } else if (!this.over) this.time += dt;
 
-    // Where along the route is the player? Shortcuts are fine as long as every gate is touched.
-    if (!this.over) {
-      const from = this.next ? gates[this.next - 1] : 0, to = gates[this.next];
-      let bd = 1e9;
-      for (let i = from; i <= to; i++) { const p = pts[i], d = (p.x - pl.pos.x) ** 2 + (p.z - pl.pos.z) ** 2 + (p.y - pl.pos.y) ** 2 * 2; if (d < bd) { bd = d; this.index = i; } }
-      this.off = Math.sqrt(bd);
-      const g = pts[to], reach = Math.max(5, g.half + 2.5);
-      if (Math.hypot(g.x - pl.pos.x, g.z - pl.pos.z) < reach && Math.abs(g.y - pl.pos.y) < 6) {
-        this.next++; this.index = to; this.best = to; this.lost = 0;
-        if (this.next === gates.length) {
+    if (!this.over && this.count <= 0) {
+      this.rode += pl.speed * dt;
+      this.locate();
+      // A short cut is ground covered faster than the directions would have managed
+      const sum = this.metres + this.rode;
+      if (this.trip === null || sum > this.trip) this.trip = sum;
+      const saved = this.trip - sum;
+      this.calm = saved > 45 && !pl.airborne && pl.way && pl.way.k !== 'trail' ? (this.calm ?? 0) + dt : 0;
+      if (this.calm > 0.35) { this.cuts++; this.trip = sum; this.calm = 0; out.push({ cut: Math.round(saved) }); }
+      const leg = race.legs[this.leg], g = verts[leg.to], reach = Math.max(6, g[3] / 2 + 3);
+      if (Math.hypot(g[0] - pl.pos.x, g[1] - pl.pos.z) < reach && Math.abs(g[2] - pl.pos.y) < 6) {
+        if (++this.leg === race.legs.length) {
           this.place = 1 + this.crew.filter((r) => r.done).length;
-          this.over = { place: this.place, time: this.time };
+          this.over = { place: this.place, time: this.time, cuts: this.cuts }; this.left = 0;
           this.gate.visible = this.arrows.visible = false;
-          pl.rescue = null;
           out.push({ finish: this.over });
-        } else { this.aimGate(); out.push({ gate: this.next, of: gates.length }); }
+        } else { this.corner = -1; this.trip = null; this.aimGate(); this.locate(); out.push({ gate: this.leg }); }
+      }
+      // Lost? Offer a way back, then help.
+      // Getting closer by the quick way or by the yellow line both count as progress
+      if (this.left < this.best - 0.5 || this.metres < this.near - 2) { this.best = Math.min(this.best, this.left); this.near = Math.min(this.near, this.metres); this.lost = 0; } else this.lost += dt;
+      if (this.lost > 9 && this.lost - dt <= 9) out.push({ lost: true });
+      if (this.lost > 18 && pl.speed < 4) {
+        const p = nearestStreet(pl.pos.x, pl.pos.z, pl.pos.y), n = race.legs[Math.min(this.leg, race.legs.length - 1)].safe.next[p.i];
+        if (n >= 0) p.yaw = Math.atan2(verts[n][0] - p.x, verts[n][1] - p.z);
+        this.lost = 0; this.best = this.near = 1e9; pl.place(p, 3); out.push({ back: true });
       }
     }
 
-    // Lost? Offer a way back, then help.
-    if (!this.over && this.count <= 0) {
-      if (this.index > this.best) { this.best = this.index; this.lost = 0; } else this.lost += dt;
-      if (this.lost > 5 && this.lost - dt <= 5) out.push({ lost: true });
-      if (this.lost > 10) { this.lost = 0; pl.reset(3); out.push({ back: true }); }
-    }
-
-    const mine = this.index * STEP;
     for (const r of this.crew) {
-      const i = Math.min(pts.length - 2, (r.s / STEP) | 0), a = pts[i], b = pts[i + 1], t = r.s / STEP - i;
+      const pts = r.pts, i = Math.min(pts.length - 2, (r.s / STEP) | 0), a = pts[i], b = pts[i + 1], t = r.s / STEP - i;
       if (this.count <= 0 && !r.done) {
         if (r.down > 0) { r.down -= dt; r.v *= Math.exp(-3.5 * dt); }
         else {
           // Same hills, same gravity; they ease off a little when far ahead and push when behind
-          const gap = THREE.MathUtils.clamp((mine - r.s) / 130, -0.2, 0.16) * (this.over ? 0 : 1), slope = Math.max(a.fall, 0);
+          const gap = THREE.MathUtils.clamp((r.left - this.left) / 22, -0.2, 0.17) * (this.over ? 0 : 1), slope = Math.max(a.fall, 0);
           const want = Math.min(Math.sqrt(105 + (G * slope) / 0.0095), a.limit) * r.skill * (1 + gap) * (a.fall < -0.03 ? 0.62 : 1);
           r.v += THREE.MathUtils.clamp(want - r.v, -8 * dt, (3.6 + G * slope * 0.6) * dt);
         }
         r.s += r.v * dt;
-        if (r.s >= race.length - STEP * 1.5) { r.done = ++this.finished; r.v = 0; }
+        if (r.s >= (pts.length - 1.5) * STEP) { r.done = ++this.finished; r.v = 0; }
       }
+      r.left = a.left + (b.left - a.left) * Math.min(1, t);
       const room = Math.max(0.2, Math.min(1.7, a.half - 0.5)), wide = r.lane * room + r.shove;
       r.shove *= Math.exp(-2 * dt);
       const yaw = a.yaw + Math.atan2(Math.sin(b.yaw - a.yaw), Math.cos(b.yaw - a.yaw)) * t, x = a.x + (b.x - a.x) * t + Math.cos(yaw) * wide, z = a.z + (b.z - a.z) * t - Math.sin(yaw) * wide, y = a.y + (b.y - a.y) * t;
@@ -194,16 +231,20 @@ export class Racing {
         if ((r.rest ?? 0) < time) { r.rest = time + 3; pl.vel.x += Math.cos(yaw) * Math.sign(sx) * 2; pl.vel.z -= Math.sin(yaw) * Math.sign(sx) * 2; out.push({ shoved: r.name }); }
       }
     }
-    if (!this.over) this.place = 1 + this.crew.filter((r) => r.done || r.s > mine).length;
+    if (!this.over) this.place = 1 + this.crew.filter((r) => r.done || r.left < this.left).length;
 
     this.arrows.visible = !this.over;
     if (!this.over) {
       const o = new THREE.Object3D(); o.rotation.order = 'YXZ';
-      for (let k = 0; k < 10; k++) {
-        const p = pts[Math.min(gates.at(-1), Math.ceil((this.index + 2) / 3) * 3 + k * 3)];
-        o.position.set(p.x, p.y + 0.42, p.z); o.rotation.set(Math.atan(p.fall), p.yaw, 0);
-        o.scale.setScalar(Math.min(1.2, p.half * 0.65)); o.updateMatrix(); this.arrows.setMatrixAt(k, o.matrix);
+      let k = 0, run = -7;
+      for (let i = 1; i < this.path.length && k < 10; i++) {
+        const p = verts[this.path[i - 1]], q = verts[this.path[i]], d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        if ((run += d) < 9 || d < 0.3) continue;
+        run = 0;
+        o.position.set(q[0], q[2] + 0.42, q[1]); o.rotation.set(Math.atan((p[2] - q[2]) / d), Math.atan2(q[0] - p[0], q[1] - p[1]), 0);
+        o.scale.setScalar(Math.min(1.2, q[3] * 0.33)); o.updateMatrix(); this.arrows.setMatrixAt(k++, o.matrix);
       }
+      this.arrows.count = k;
       this.arrows.instanceMatrix.needsUpdate = true;
     }
     return out;
