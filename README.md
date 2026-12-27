@@ -29,6 +29,10 @@ npm run dev
 
 Hold a direction while you press E: left or right spins, down is a backflip, up is a superman. Land too early and you come off. Phones get on-screen buttons. On the big map, drag to move, scroll to zoom, and tap to ride from anywhere.
 
+The first time you ride, the game teaches one move at a time and skips any you have already worked out. The full list of controls, and a button to see the tips again, are at the bottom of the map panel.
+
+If your device struggles, the picture gets softer to keep the ride smooth, and sharpens again once there is room.
+
 ## How it rides
 
 - You steer by leaning. The bike takes a moment to tip in, and longer the faster you go.

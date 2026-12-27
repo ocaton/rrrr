@@ -15,7 +15,10 @@
       <div class="board">
         <h1>Gangtok <br />Downhill</h1>
         <p>Down the real stairs, lanes and streets, on two wheels.</p>
-        <div class="choose">
+        <noscript><p>This game needs JavaScript, which this browser has switched off.</p></noscript>
+        <div id="loading"><span id="stage" role="status">Loading</span><div id="bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div></div>
+        <div id="trouble" role="alert" hidden><strong></strong><span></span><div class="choose"><button type="button" id="retry">Try again</button></div></div>
+        <div class="choose" id="start">
           <button type="button" id="races" disabled>Pick a race</button>
           <button type="button" id="go" disabled>Ride freely</button>
         </div>
@@ -41,7 +44,7 @@
       <div id="card" aria-live="polite"><strong></strong><p></p><span></span></div>
       <button type="button" id="offer" hidden><strong></strong><span></span><kbd>Enter</kbd></button>
       <div id="corner2"><div id="place"><strong></strong><span></span></div><div id="dial"><b>0</b> km/h<span id="clock"></span></div></div>
-      <p id="help"><kbd>W</kbd> pedal <kbd>A</kbd><kbd>D</kbd> steer <kbd>S</kbd> brake <kbd>Shift</kbd> sprint <kbd>Space</kbd> hold, then let go to jump <kbd>E</kbd> trick in the air, kick on the ground <kbd>B</kbd> bell</p>
+      <p id="help" role="status"></p>
       <div id="touch">
         <div><button type="button" data-hold="left" aria-label="Steer left">◀</button><button type="button" data-hold="right" aria-label="Steer right">▶</button></div>
         <div><button type="button" data-tap="trick">Trick<br />Kick</button><button type="button" data-hold="hop">Jump</button><button type="button" data-hold="sprint">Sprint</button><button type="button" data-hold="brake">Brake</button><button type="button" class="go" data-hold="gas">Pedal</button></div>
@@ -62,9 +65,20 @@
         <h3>Take a taxi to <span id="tally"></span></h3>
         <div id="placelist"></div>
         <button type="button" id="leave" hidden>Leave this race</button>
+        <h3>Controls</h3>
+        <dl id="controls">
+          <dt>W S A D or arrows</dt><dd>Pedal, brake, lean</dd>
+          <dt>Shift</dt><dd>Sprint, while the yellow bar lasts</dd>
+          <dt>Space</dt><dd>Hold, then let go to jump</dd>
+          <dt>S or W in the air</dt><dd>Lift or drop the front wheel</dd>
+          <dt>E</dt><dd>Trick in the air, kick on the ground</dd>
+          <dt>B</dt><dd>Bell</dd>
+          <dt>R</dt><dd>Back to the path</dd>
+        </dl>
+        <button type="button" id="lessons">Show the riding tips again</button>
         <p>Tap anywhere on the map to start from there. In a race any way down counts: the yellow line is only the safe one. Blue dashes are stairways, orange dashes are dirt trails.</p>
       </div>
     </section>
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="/src/boot.js"></script>
   </body>
 </html>

@@ -19,6 +19,14 @@ h1 { font-size: clamp(2.6rem, 9vw, 4.3rem); font-weight: 850; line-height: 0.92;
 .choose button:hover { background: #3b3a34; }
 .choose button:focus-visible { outline-color: var(--tar); }
 .choose button:disabled { opacity: 0.45; cursor: progress; }
+.board #loading { margin-top: 1.5rem; }
+#stage { display: block; min-height: 1.5em; font-weight: 650; }
+#bar { height: 12px; margin-top: 0.4rem; padding: 3px; border-radius: 6px; background: var(--tar); }
+#bar i { display: block; height: 100%; border-radius: 3px; background: var(--sign); transform: scaleX(0); transform-origin: left; }
+#trouble { margin-top: 1.4rem; }
+#trouble strong { display: block; font-size: 1.5rem; font-weight: 850; letter-spacing: -0.02em; }
+#trouble span { font-size: 1.05rem; font-weight: 600; line-height: 1.4; }
+#loading:not([hidden]) ~ #start { visibility: hidden; height: 0; min-height: 0; margin: 0; overflow: hidden; }
 .credit { position: absolute; left: clamp(1rem, 6vw, 6rem); right: 1rem; bottom: max(0.8rem, env(safe-area-inset-bottom)); font-size: 0.8rem; color: #fff; text-shadow: 0 1px 3px rgb(0 0 0 / 0.7); }
 .credit a { color: inherit; }
 
@@ -74,10 +82,11 @@ kbd { font: inherit; font-weight: 800; }
 #offer span { display: block; font-weight: 600; }
 #offer kbd { display: inline-block; margin-top: 0.3rem; padding: 0.1em 0.5em 0; border-radius: 4px; background: #fff; color: var(--tar); }
 
-#help { position: absolute; left: 50%; bottom: 1.2rem; translate: -50%; width: max-content; max-width: min(46rem, calc(100vw - 34rem)); padding: 0.7rem 1.1rem 0.6rem; border-radius: 8px; background: rgb(26 26 24 / 0.8); color: #fff; text-align: center; line-height: 1.75; transition: opacity 0.6s; }
-#help kbd { display: inline-block; min-width: 1.55em; margin: 0 0.12em 0 0.45em; padding: 0.05em 0.4em 0; line-height: 1.4; border-radius: 4px; background: #fff; color: var(--tar); }
-#help.gone { opacity: 0; }
-@media (pointer: fine) { #hud:has(#card.on) #help { opacity: 0; } }
+/* One riding tip at a time */
+#help { position: absolute; left: 50%; bottom: 1.4rem; translate: -50% 0.6rem; width: max-content; max-width: min(27rem, calc(100vw - 2rem)); padding: 0.8rem 1.2rem 0.65rem; border-radius: 8px; background: rgb(26 26 24 / 0.88); color: #fff; text-align: center; font-size: 1.12rem; font-weight: 650; line-height: 1.5; text-wrap: balance; opacity: 0; visibility: hidden; transition: opacity 0.25s, translate 0.25s, visibility 0s 0.25s; }
+#help.on { opacity: 1; visibility: visible; translate: -50% 0; transition: opacity 0.25s, translate 0.25s; }
+#help.good { background: #12603f; }
+#help kbd { display: inline-block; min-width: 1.6em; margin: 0 0.12em; padding: 0.05em 0.45em 0; line-height: 1.4; border-radius: 4px; background: #fff; color: var(--tar); }
 
 #result { position: absolute; left: 50%; top: 50%; translate: -50% -50%; width: min(32rem, calc(100vw - 2rem)); padding: 1.5rem 1.7rem; border-radius: 14px; background: var(--sign); box-shadow: inset 0 0 0 6px var(--sign), inset 0 0 0 9px var(--tar), 0 14px 40px rgb(0 0 0 / 0.3); }
 #result h2 { font-size: clamp(2.2rem, 8vw, 3.4rem); font-weight: 850; line-height: 1; letter-spacing: -0.03em; }
@@ -99,6 +108,9 @@ kbd { font: inherit; font-weight: 800; }
 #lists button:hover { background: #4a584e; }
 #close { background: var(--sign) !important; color: var(--tar) !important; }
 #leave { margin-top: 1rem; background: #9e2a1f !important; }
+#controls { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem 1rem; margin-bottom: 0.9rem; font-size: 0.98rem; }
+#controls dt { font-weight: 750; color: var(--sign); }
+#controls dd { margin: 0; }
 #racelist { display: grid; gap: 0.45rem; }
 #racelist strong { display: block; font-size: 1.15rem; font-weight: 800; }
 #racelist span { display: block; font-size: 0.92rem; font-weight: 500; color: #dfe5df; }
@@ -111,7 +123,9 @@ kbd { font: inherit; font-weight: 800; }
   #panel { grid-template-columns: 1fr; grid-template-rows: 42vh 1fr; }
 }
 @media (pointer: coarse) {
-  #help, #tools kbd, #offer kbd { display: none; }
+  #tools kbd, #offer kbd, #controls, #lists h3:has(+ #controls) { display: none; }
+  #help { bottom: 11.5rem; font-size: 1.05rem; }
+  .teach { outline: 4px solid #fff; outline-offset: 3px; }
   #touch { position: absolute; inset: auto max(0.8rem, env(safe-area-inset-right)) max(0.8rem, env(safe-area-inset-bottom)) max(0.8rem, env(safe-area-inset-left)); display: flex; justify-content: space-between; align-items: flex-end; }
   #touch div { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   #touch div:first-child { flex: none; }
@@ -142,12 +156,12 @@ kbd { font: inherit; font-weight: 800; }
   #corner2 { top: calc(max(0.6rem, env(safe-area-inset-top)) + 3.3rem); }
   #race { top: calc(max(0.6rem, env(safe-area-inset-top)) + 12.6rem); }
   #shout { top: 36%; }
-  #offer { bottom: 17.5rem; }
+  #offer, #help { bottom: 17.5rem; }
   #card { bottom: auto; top: calc(max(0.6rem, env(safe-area-inset-top)) + 12.4rem); }
   #card p { font-size: 0.88rem; line-height: 1.3; }
 }
-@media (pointer: coarse) and (orientation: landscape) { #race { left: 188px; translate: none; margin-left: var(--edge); } #card { bottom: 0.8rem; width: min(20rem, 38vw); } #offer { bottom: 0.8rem; } }
-@media (pointer: fine) and (max-width: 1100px) { #help { bottom: auto; top: 14.5rem; left: var(--edge); translate: none; max-width: 250px; text-align: left; } #race { top: 4.4rem; } }
+@media (pointer: coarse) and (orientation: landscape) { #race { left: 188px; translate: none; margin-left: var(--edge); } #card { bottom: 0.8rem; width: min(20rem, 38vw); } #offer { bottom: 0.8rem; } #help { bottom: 0.9rem; max-width: 36vw; } }
+@media (pointer: fine) and (max-width: 1100px) { #race { top: 4.4rem; } }
 @media (max-height: 520px) { .board { padding: 1.3rem 1.7rem; } h1 br { display: none; } h1 { font-size: 2.2rem; } .board p { margin-top: 0.4rem; } .choose { margin-top: 0.9rem; } }
 @media (prefers-reduced-motion: reduce) { #card, #shout { transition: none; } }
 

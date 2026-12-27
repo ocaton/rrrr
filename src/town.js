@@ -895,18 +895,25 @@ function buildMist(group) {
   return (t) => { for (const [m, x, y, z, k] of list) m.position.set(x + Math.sin(t * 0.02 + k) * 70, y, z + Math.sin(t * 0.013 + k * 2) * 90); };
 }
 
-export function buildTown(scene) {
+/** Builds everything that stands still. `stage` is told how far along it is, and gives the page a chance to draw. */
+export async function buildTown(scene, stage) {
   const group = new THREE.Group(), clock = { value: 0 };
   scene.add(group);
+  await stage('Raising the hills', 0.58);
   buildGround(group);
+  await stage('Laying streets and stairways', 0.66);
   buildStreets(group);
   buildLandmarks(group);
+  await stage('Building houses', 0.72);
   const [walls, shops] = buildHouses(group);
   buildBoards(group);
+  await stage('Hanging shop signs', 0.78);
   const [signs, boards, uprights] = buildSigns(group);
   buildFlags(group, clock);
+  await stage('Planting the forest', 0.82);
   buildTrees(group);
   buildGrass(group);
+  await stage('Setting out the stalls', 0.88);
   const { loose, bulbs, glow } = buildFurniture(group);
   const gondolas = buildRopeway(group);
   buildRails(group);

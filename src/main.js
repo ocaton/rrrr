@@ -1,4 +1,3 @@
-import './style.css';
 import * as THREE from 'three';
 import { bounds, buildings, eachStreet, ground, nearestStreet, places, pushFromWalls, ramps, sightline, surface, verts, ways } from './map.js';
 import { cyclist } from './models.js';
@@ -9,27 +8,32 @@ import { buildTown } from './town.js';
 import { LANDMARKS } from './landmarks.js';
 import { RACES, Racing, clock, ordinal } from './race.js';
 import { drawAtlas, drawRadar } from './radar.js';
+import { BASICS, Coach } from './coach.js';
+import { Trouble, fail, ready, stage } from './load.js';
+import { Quality } from './quality.js';
 import { Dust, kickUp } from './dust.js';
 import { bell, chime, honk, rideSound, setMuted, startAudio, thud } from './audio.js';
 
 const $ = (s) => document.querySelector(s), touch = matchMedia('(pointer: coarse)').matches;
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ canvas: $('#view'), antialias: true, powerPreference: 'high-performance' }); } catch (e) {
-  $('.board p').textContent = 'This game needs WebGL, which this browser has switched off.';
-  throw e;
+  throw new Trouble('This game needs WebGL', 'This browser has it switched off, or the graphics chip is busy. Try another browser, or close other games.');
 }
 renderer.autoClear = false;
 renderer.shadowMap.enabled = true;
 await Promise.race([document.fonts.load('800 54px "Overpass Variable"'), new Promise((r) => setTimeout(r, 1500))]).catch(() => {});
 
 // Best times and places found stay on this device
-const saved = { best: {}, place: {}, found: [] };
+const saved = { best: {}, place: {}, found: [], learned: null };
 try { Object.assign(saved, JSON.parse(localStorage.getItem('gangtok-downhill') ?? '{}')); } catch { /* a private window, or nothing saved */ }
 const save = () => { try { localStorage.setItem('gangtok-downhill', JSON.stringify({ ...saved, found: [...found] })); } catch { /* fine, just not remembered */ } };
 const found = new Set(saved.found);
 
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.25, 8000);
-const sky = createSky(scene), town = buildTown(scene), traffic = new Traffic(scene, touch ? 70 : 110), people = new People(scene, touch ? 130 : 210);
+await stage('Raising the hills', 0.55);
+const sky = createSky(scene), town = await buildTown(scene, stage);
+await stage('Waking the town', 0.92);
+const traffic = new Traffic(scene, touch ? 70 : 110), people = new People(scene, touch ? 130 : 210);
 const model = cyclist(), player = new Player(model), racing = new Racing(scene, player), dust = new Dust(scene);
 traffic.people = people;
 scene.add(model.root);
@@ -67,7 +71,7 @@ const actions = {
   time() { sky.skip(); },
   reset() { player.reset(); snap = true; },
   mute() { quiet = !quiet; setMuted(quiet); $('[data-do=mute]').classList.toggle('off', quiet); },
-  bell() { bell(); player.bell = 1.2; },
+  bell() { bell(); player.bell = 1.2; coach.note('bell'); },
   trick() {
     if (player.down) return;
     if (player.airborne) { player.startTrick(input); return; }
@@ -102,6 +106,7 @@ let padWas = [];
 function readInput() {
   const on = (n) => [...held].some((k) => keys[k] === n);
   const pad = navigator.getGamepads?.().find((p) => p?.connected);
+  if (held.size) coach.pad = false; else if (pad?.buttons.some((b) => b.pressed)) coach.pad = true; // name the controls being used
   input.gas = Math.max(+on('gas'), pad?.buttons[7]?.value ?? 0);
   input.brake = Math.max(+on('brake'), pad?.buttons[6]?.value ?? 0);
   const x = pad?.axes[0] ?? 0;
@@ -116,12 +121,17 @@ function readInput() {
 }
 
 // ---------- Starting, racing, travelling ----------
+/** Learned moves are remembered. Anyone who has finished a race already knows the basics. */
+const coach = new Coach($('#help'), saved.learned ?? (Object.keys(saved.best).length ? BASICS : []), touch, (l) => { saved.learned = l; save(); });
+/** Is someone on foot just in front? */
+const ahead = () => { const s = Math.sin(player.yaw), c = Math.cos(player.yaw), { x, y, z } = player.pos; return people.list.some((q) => { const f = (q.x - x) * s + (q.z - z) * c; return f > 4 && f < 16 && Math.abs((q.x - x) * c - (q.z - z) * s) < 2.5 && Math.abs(q.y - y) < 2; }); };
+$('#lessons').addEventListener('click', () => { coach.again(); cardAge = 99; $('#card').classList.remove('on'); closePanel(); });
 function play() {
   startAudio();
   playing = true; snap = true;
   document.body.classList.remove('menu');
   $('#menu').hidden = true; $('#hud').hidden = false;
-  setTimeout(() => $('#help').classList.add('gone'), 11000);
+  
 }
 function begin(race) {
   if (!playing) play();
@@ -143,7 +153,7 @@ const look = { x: 0, z: 0, zoom: 1 };
 let toMap = null;
 const raceList = $('#racelist'), placeList = $('#placelist');
 function openPanel() {
-  letGo(); paused = true; rideSound({ speed: 0, gas: 1, slide: 0, air: false, chatter: 0 });
+  letGo(); paused = true; coach.note('map'); rideSound({ speed: 0, gas: 1, slide: 0, air: false, chatter: 0 });
   $('#panel').hidden = false;
   raceList.replaceChildren(...RACES.map((r) => {
     const b = document.createElement('button'); b.type = 'button';
@@ -260,7 +270,7 @@ function drawText(dt) {
   offer = racing.nearStart();
   $('#offer').hidden = !offer;
   if (offer) { $('#offer strong').textContent = `Race: ${offer[0].name}`; $('#offer span').textContent = `${(offer[0].length / 1000).toFixed(1)} km, ${offer[0].drop} m down`; }
-  if (!racing.race || racing.over) {
+  if ((!racing.race || racing.over) && !coach.starting) { // on a first ride, reading waits until you can pedal and steer
     const far = (l) => Math.hypot(l.x - player.pos.x, l.z - player.pos.z) / l.r, l = LANDMARKS.reduce((m, q) => (far(q) < far(m) ? q : m));
     if (lastCard && far(lastCard) > 1.8) lastCard = null;
     if (l !== lastCard && far(l) < (lastCard ? 0.6 : 1)) {
@@ -287,6 +297,9 @@ let lastCard = null;
 function news() {
   for (const n of player.news) {
     if (n.crash) { shout({ wall: 'Crashed', trick: 'Landed too soon', fall: 'Too far down', tree: 'Hit a tree', nose: 'Nose first' }[n.crash], '', 'bad'); thud(12); shake = 0.6; }
+    if (n.trick) coach.note('trick');
+    if (n.hop) coach.note('hop');
+    if (n.smooth && !player.down) coach.note('smooth');
     if (n.trick) { shout(n.trick, 'Energy up', 'good'); chime([784, 988]); }
     if (n.air > 0.6 && n.smooth && !player.down) { shout('Smooth landing', 'Speed kept', 'good'); player.energy = Math.min(1, player.energy + 0.08); }
     else if (n.air > 0.9 && !player.down) { shout('Big air', `${n.air.toFixed(1)} seconds`, 'good'); player.energy = Math.min(1, player.energy + 0.1); }
@@ -316,9 +329,9 @@ function raceNews(list) {
 }
 
 // ---------- Loop ----------
-let ratio = Math.min(devicePixelRatio, touch ? 1.5 : 2), slow = 0;
+const quality = new Quality(Math.min(devicePixelRatio, touch ? 1.5 : 2), () => { const was = snap; resize(); snap = was; });
 function resize() {
-  renderer.setPixelRatio(ratio);
+  renderer.setPixelRatio(quality.ratio);
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
@@ -335,9 +348,7 @@ function frame(now) {
   before = now;
   if (paused) return;
   time += dt;
-  // Drop the resolution a little if this device can't keep up
-  slow = raw > 0.026 && raw < 0.3 ? slow + 1 : Math.max(0, slow - 1);
-  if (slow > 70 && ratio > 0.7) { ratio = Math.max(0.7, ratio * 0.82); slow = 0; resize(); snap = false; }
+  quality.frame(raw);
 
   if (playing) {
     readInput();
@@ -357,6 +368,7 @@ function frame(now) {
     player.close = null;
     rideSound({ speed: player.speed, gas: input.gas, slide: player.slide, air: player.airborne, chatter: player.chatter ?? 0 });
     drawText(dt);
+    coach.update(dt, { p: player, input, people: ahead, racing: !!racing.race, busy: (cardAge < 11 && !coach.starting) || !!offer || !!racing.over });
     drawRadar(player, racing, traffic, found, dt);
   } else { traffic.update(dt, player, () => {}); racing.update(dt, time); player.pose(dt, input); }
   people.update(dt, time, player, traffic);
@@ -376,6 +388,11 @@ function frame(now) {
   sky.render(renderer, camera);
   renderer.render(scene, camera);
 }
-for (const b of document.querySelectorAll('.choose button')) b.disabled = false;
-requestAnimationFrame(frame);
-if (import.meta.env.DEV || location.hash === '#debug') window.game = { THREE, RACES, LANDMARKS, racing, ramps, buildings, begin, travel, play, input, actions, surface, pushFromWalls, ground, eachStreet, nearestStreet, sky, loose: town.loose, player, traffic, people, camera, renderer, verts, ways, scene, setView: (v) => { view = v; snap = true; }, pause: (v) => { paused = v; } };
+// Prepare every material and draw once before offering the buttons, so the first ride doesn't start with a stall
+await stage('Nearly there', 0.96);
+follow(0, 0); sky.update(camera.position, 0); town.update(0, camera.position); town.night(0); traffic.night(0);
+await Promise.race([renderer.compileAsync(scene, camera).catch(() => {}), new Promise((r) => setTimeout(r, 6000))]);
+frame(performance.now());
+$('#view').addEventListener('webglcontextlost', (e) => { e.preventDefault(); paused = true; setMuted(true); fail('The graphics stopped', 'Your best times are saved. Start again to carry on.'); });
+ready();
+if (import.meta.env.DEV || location.hash === '#debug') window.game = { THREE, coach, quality, RACES, LANDMARKS, racing, ramps, buildings, begin, travel, play, input, actions, surface, pushFromWalls, ground, eachStreet, nearestStreet, sky, loose: town.loose, player, traffic, people, camera, renderer, verts, ways, scene, setView: (v) => { view = v; snap = true; }, pause: (v) => { paused = v; } };

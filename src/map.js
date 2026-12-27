@@ -1,5 +1,7 @@
 // The town as data: heights, streets and buildings, plus the questions the game asks of them.
-import raw from './map.json';
+import { data } from './load.js';
+
+const { raw } = data; // fetched by src/boot.js before any of this runs
 
 const bytes = (s) => {
   const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
