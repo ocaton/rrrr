@@ -76,17 +76,22 @@ export function eachStreet(x, z, margin, fn) {
     // Neighbouring pieces of one street overlap at the joints: the nearest piece decides.
     // (Hairpins pass over themselves, so only pieces at a similar height compete.)
     const h = a[2] + (b[2] - a[2]) * t, twin = found.find((f) => f.w === w && Math.abs(f.h - h) < 2);
-    if (!twin) found.push({ w, h, d, hw });
-    else if (d < twin.d) Object.assign(twin, { h, d, hw });
+    const l = Math.hypot(dx, dz) || 1, now = { w, h, d, hw, cx: a[0] + dx * t, cz: a[1] + dz * t, ux: dx / l, uz: dz / l };
+    if (!twin) found.push(now);
+    else if (d < twin.d) Object.assign(twin, now);
   }
-  for (const f of found) fn(f.w, f.h, f.d, f.hw);
+  for (const f of found) fn(f.w, f.h, f.d, f.hw, f);
 }
 
 // Buildings
 const rnd = dice(7);
 export const FLOOR = 3.1;
-const SPECIAL = { Tsuklakhang: 2, 'Sikkim Legislative Assembly': 2, Secretariat: 4 };
-export const buildings = raw.buildings.map((b) => {
+const SPECIAL = { Tsuklakhang: 3, 'Enchey Monastery': 2, 'Lal Bazaar': 4, 'Sikkim Legislative Assembly': 2, Secretariat: 4, 'Flower Exhibition Centre': 1 };
+// Two landmarks have an outline on the map but no name, so name them by where they stand.
+const NAMED = [['Enchey Monastery', 478, -829], ['Lal Bazaar', -316, 283]];
+const mallWays = ways.filter((w) => w.n === 'Mahatma Gandhi Marg').flatMap((w) => w.v.map((i) => verts[i]));
+const seen = new Set();
+export const buildings = raw.buildings.filter((b) => { const k = b.p.slice(0, 4).join(); return !seen.has(k) && seen.add(k); }).map((b) => {
   const n = b.p.length / 2;
   let area = 0, cx = 0, cz = 0;
   for (let i = 0; i < n; i++) {
@@ -95,10 +100,19 @@ export const buildings = raw.buildings.map((b) => {
     cx += b.p[i * 2] / n; cz += b.p[i * 2 + 1] / n;
   }
   area = Math.abs(area) / 2;
-  const holy = b.n === 'Tsuklakhang' || ['monastery', 'temple', 'church', 'religious'].includes(b.t);
-  const floors = SPECIAL[b.n] ?? (holy ? 2 : b.t === 'stadium' || b.t === 'grandstand' ? 2 : area < 45 ? 1 + ((rnd() * 2) | 0) : area > 900 ? 2 + ((rnd() * 2) | 0) : 2 + ((rnd() * 3.6) | 0));
-  return { ...b, n: b.n, cnt: n, area, cx, cz, floors, holy, top: b.hi + floors * FLOOR };
+  let name = NAMED.find(([, x, z]) => area > 300 && Math.hypot(cx - x, cz - z) < 12)?.[0] ?? b.n;
+  if (name === 'Tsuklakhang' && area < 500) name = undefined; // the chapel's outbuildings share its name
+  const mall = !name && mallWays.some((v) => Math.hypot(v[0] - cx, v[1] - cz) < 19);
+  const holy = name === 'Tsuklakhang' || name === 'Enchey Monastery' || ['monastery', 'temple', 'church', 'religious'].includes(b.t);
+  const floors = SPECIAL[name] ?? (holy ? 2 : b.t === 'stadium' || b.t === 'grandstand' ? 2 : mall ? 3 + ((rnd() * 2) | 0) : area < 45 ? 1 + ((rnd() * 2) | 0) : area > 900 ? 2 + ((rnd() * 2) | 0) : 2 + ((rnd() * 4.4) | 0));
+  return { ...b, n: name, cnt: n, area, cx, cz, floors, holy, mall, top: b.hi + floors * FLOOR };
 });
+/** Solid things that are modelled by hand (statues, the stupa, stations) but still need walls to bump into. */
+export function addSolid(x, z, r, base, top, sides = 8, yaw = 0) {
+  const p = [];
+  for (let i = 0; i < sides; i++) { const a = yaw + ((i + 0.5) / sides) * Math.PI * 2; p.push(x + Math.cos(a) * r, z + Math.sin(a) * r); }
+  blocks.add({ p, cnt: sides, cx: x, cz: z, lo: base, hi: base, top, solid: true }, x - r - 2, z - r - 2, x + r + 2, z + r + 2);
+}
 const blocks = new Squares(24);
 for (const b of buildings) {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
@@ -131,6 +145,29 @@ export function nearestWall(b, x, z) {
   return best;
 }
 
+// Wooden kickers on the paths, stairs and lanes that cars don't use. They always point downhill.
+export const RAMP = { long: 3.4, wide: 2.1, high: 0.85 };
+export const ramps = [];
+const rampSquares = new Squares(8);
+{
+  let run = 60;
+  for (const w of ways) {
+    if (!FOOT.has(w.k) && w.k !== 'service') continue;
+    const n = w.v.length;
+    for (let i = 2; i < n - 3; i++) {
+      const p = [verts[w.v[i - 2]], verts[w.v[i]], verts[w.v[i + 3]]], at = (a, b) => Math.atan2(b[0] - a[0], b[1] - a[1]), bend = at(p[0], p[1]) - at(p[1], p[2]);
+      run += Math.hypot(verts[w.v[i]][0] - verts[w.v[i - 1]][0], verts[w.v[i]][1] - verts[w.v[i - 1]][1]);
+      const len = Math.hypot(p[2][0] - p[1][0], p[2][1] - p[1][1]), fall = p[0][2] - p[2][2];
+      if (run < 95 || Math.cos(bend) < 0.95 || len < 6 || Math.abs(fall) < 0.8) continue;
+      const s = fall > 0 ? 1 : -1, yaw = at(p[1], fall > 0 ? p[2] : p[0]);
+      const ramp = { x: p[1][0], y: p[1][2], z: p[1][1], yaw, dx: Math.sin(yaw), dz: Math.cos(yaw), w, s };
+      ramps.push(ramp);
+      rampSquares.add(ramp, ramp.x - 4.5, ramp.z - 4.5, ramp.x + 4.5, ramp.z + 4.5);
+      run = 0;
+    }
+  }
+}
+
 /**
  * What a wheel at this spot would rest on. Streets stack up on these slopes, so take
  * the highest surface that isn't above `y`; roofs count too.
@@ -139,14 +176,18 @@ const STEP = 1.1;
 export function surface(x, z, y) {
   const g = ground(x, z);
   let h = g, way = null, best = null;
-  eachStreet(x, z, 0.35, (w, sh, d) => {
+  eachStreet(x, z, 0.35, (w, sh, d, hw, line) => {
     if (sh > y + STEP || sh < g - 1) return;
     // The upper street wins; where streets join, the one whose centre is closest.
-    if (!best || sh > best.sh + 1.6 || (sh > best.sh - 1.6 && d < best.d)) best = { sh, d, w };
+    if (!best || sh > best.sh + 1.6 || (sh > best.sh - 1.6 && d < best.d)) best = { sh, d, w, line };
   });
   if (best) { h = best.sh; way = best.w; }
+  if (way) for (const r of rampSquares.at(x, z)) {
+    const dx = x - r.x, dz = z - r.z, u = dx * r.dx + dz * r.dz, v = dx * r.dz - dz * r.dx;
+    if (u >= 0 && u <= RAMP.long && Math.abs(v) <= RAMP.wide / 2 && Math.abs(h - r.y) < 2.5) { h += (RAMP.high * u) / RAMP.long; break; }
+  }
   for (const b of buildingsAt(x, z)) if (b.top <= y + 0.8 && b.top > h && insideBuilding(b, x, z)) { h = b.top; way = null; }
-  return { h, way, low: g };
+  return { h, way, low: g, line: way && best.line };
 }
 
 /** Push a circle out of any walls. Returns the push, or null. */
@@ -185,15 +226,45 @@ function links(ok) {
   return out;
 }
 export const trafficLinks = links((w) => !FOOT.has(w.k) && w.k !== 'pedestrian' && w.k !== 'service');
-const driveIndex = [...new Set(ways.filter((w) => !FOOT.has(w.k)).flatMap((w) => w.v))];
+const wayAt = new Map();
+for (const w of ways) w.v.forEach((v, k) => { if (!wayAt.has(v)) wayAt.set(v, [w, k]); });
 
-export function nearestStreet(x, z) {
+/** Closest corner of any street, path or stairway, facing downhill along it. */
+export function nearestStreet(x, z, y) {
   let best = 0, bd = 1e9;
-  for (const i of driveIndex) {
-    const d = (verts[i][0] - x) ** 2 + (verts[i][1] - z) ** 2;
+  for (const i of wayAt.keys()) {
+    const d = (verts[i][0] - x) ** 2 + (verts[i][1] - z) ** 2 + (y === undefined ? 0 : ((verts[i][2] - y) * 2) ** 2);
     if (d < bd) { bd = d; best = i; }
   }
-  const w = ways.find((q) => !FOOT.has(q.k) && q.v.includes(best));
-  const k = w.v.indexOf(best), a = verts[w.v[Math.max(0, k - 1)]], b = verts[w.v[Math.min(w.v.length - 1, k + 1)]];
-  return { x: verts[best][0], z: verts[best][1], y: verts[best][2], yaw: Math.atan2(b[0] - a[0], b[1] - a[1]) };
+  const [w, k] = wayAt.get(best), a = verts[w.v[Math.max(0, k - 1)]], b = verts[w.v[Math.min(w.v.length - 1, k + 1)]], down = a[2] >= b[2] ? 1 : -1;
+  return { x: verts[best][0], z: verts[best][1], y: verts[best][2], yaw: Math.atan2((b[0] - a[0]) * down, (b[1] - a[1]) * down), i: best };
+}
+
+// Finding a way through town, for the races: happy to take stairs, reluctant to climb.
+const joins = verts.map(() => []);
+for (const w of ways) for (let i = 1; i < w.v.length; i++) {
+  const a = w.v[i - 1], b = w.v[i], d = Math.hypot(verts[a][0] - verts[b][0], verts[a][1] - verts[b][1]);
+  joins[a].push([b, d, w]); joins[b].push([a, d, w]);
+}
+export function findRoute(from, to, footCost) {
+  const cost = new Map([[from, 0]]), back = new Map(), heap = [[0, from]], done = new Set();
+  const push = (e) => { let i = heap.push(e) - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) { heap[0] = last; for (let i = 0; ;) { let c = i * 2 + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[i][0] <= heap[c][0]) break; [heap[c], heap[i]] = [heap[i], heap[c]]; i = c; } }
+    return top;
+  };
+  while (heap.length) {
+    const [d, u] = pop();
+    if (u === to) break;
+    if (done.has(u)) continue;
+    done.add(u);
+    for (const [v, len, w] of joins[u]) {
+      const c = d + len * (FOOT.has(w.k) ? footCost : 1) + Math.max(0, verts[v][2] - verts[u][2]) * 7;
+      if (c < (cost.get(v) ?? 1e9)) { cost.set(v, c); back.set(v, u); push([c, v]); }
+    }
+  }
+  const out = [to];
+  while (out[0] !== from) { const p = back.get(out[0]); if (p === undefined) return null; out.unshift(p); }
+  return out;
 }

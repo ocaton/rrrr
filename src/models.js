@@ -95,34 +95,79 @@ const mesh = (parts, mat = paintwork) => {
   return m;
 };
 
-/** The two vehicles you can drive. `wheels` spin; `front` also steers. */
-export function playerCar() {
-  const root = new THREE.Group(), body = new THREE.Group();
-  body.add(mesh(carBody('#f2b21b', '#f7f4ea', { rack: true })));
-  root.add(body);
-  const wheels = [], front = [];
-  for (const [x, z] of [[-0.74, 1.18], [0.74, 1.18], [-0.74, -1.2], [0.74, -1.2]]) {
-    const pivot = new THREE.Group(), w = mesh(wheel(0.32, 0.22, 0, 0, 0));
-    pivot.position.set(x, 0.32, z);
-    pivot.add(w);
-    root.add(pivot);
-    wheels.push(w);
-    if (z > 0) front.push(pivot);
-  }
-  return { root, body, wheels, front, radius: 0.32, lamp: 0.7 };
-}
-export function playerBike() {
-  const root = new THREE.Group(), body = new THREE.Group(), fork = new THREE.Group();
-  root.add(body);
-  body.add(mesh([...bikeBody('#a3271c'), ...rider('#e8e0cf', '#f2b21b')]), fork);
-  fork.add(mesh(bikeFork('#a3271c')));
-  const wheels = [0.86, -0.72].map((z) => {
-    const w = mesh(wheel(0.36, 0.13, 0, 0, 0));
-    w.position.set(0, 0.36, z);
-    (z > 0 ? fork : body).add(w);
-    return w;
-  });
-  return { root, body, wheels, front: [fork], radius: 0.36, lamp: 0.98, leans: true };
+const tube = (a, b, r, color, n = 6) => { // a straight tube between two points
+  const A = new THREE.Vector3(...a), d = new THREE.Vector3(...b).sub(A), g = cyl(r, d.length(), n);
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()));
+  const m = A.addScaledVector(d, 0.5);
+  return part(g, color, m.x, m.y, m.z);
+};
+/** A mountain bike and its rider, with legs that pedal and a body that can do tricks. */
+export function cyclist({ frame = '#d6281e', shirt = '#f6c21c', helmet = '#f4f1e6', shorts = '#26313f' } = {}) {
+  const root = new THREE.Group(), flip = new THREE.Group(), lean = new THREE.Group(), bike = new THREE.Group(), fork = new THREE.Group(), rider = new THREE.Group(), R = 0.35, SKIN = '#b98360';
+  root.add(flip); flip.position.y = 0.75; flip.add(lean); lean.position.y = -0.75; lean.add(bike, rider);
+  const bb = [0, 0.33, -0.06], seat = [0, 0.8, -0.26], head = [0, 0.86, 0.32];
+  bike.add(mesh([
+    tube(bb, seat, 0.028, frame), tube(bb, head, 0.036, frame), tube(seat, head, 0.026, frame),
+    ...[-1, 1].flatMap((s) => [tube([s * 0.05, 0.33, -0.06], [s * 0.07, R, -0.5], 0.018, frame), tube([s * 0.03, 0.78, -0.25], [s * 0.07, R, -0.5], 0.016, frame)]),
+    part(box(0.15, 0.05, 0.28), BLACK, 0, 0.88, -0.29), tube(seat, [0, 0.88, -0.28], 0.018, CHROME), part(cyl(0.1, 0.02, 12), CHROME, 0.05, 0.33, -0.06, 0, 0, Math.PI / 2), part(box(0.05, 0.05, 0.04), TAIL, 0, 0.76, -0.34),
+  ]), fork);
+  fork.position.set(0, 0.62, 0.42);
+  fork.add(mesh([...[-1, 1].map((s) => tube([s * 0.07, -0.27, 0.16], [s * 0.05, 0.3, -0.11], 0.024, BLACK)), tube([-0.36, 0.42, -0.06], [0.36, 0.42, -0.06], 0.02, BLACK), tube([0, 0.2, -0.1], [0, 0.42, -0.08], 0.03, frame), part(box(0.1, 0.07, 0.06), LAMP, 0, 0.36, 0)]));
+  const tyre = () => mesh([part(new THREE.TorusGeometry(R - 0.035, 0.04, 6, 20), BLACK, 0, 0, 0, 0, Math.PI / 2), part(cyl(0.05, 0.12, 8), CHROME, 0, 0, 0, 0, 0, Math.PI / 2),
+    ...[0, 1, 2, 3].map((i) => part(box(0.012, (R - 0.05) * 2, 0.014), CHROME, 0, 0, 0, (i * Math.PI) / 4))]);
+  const front = tyre(), rear = tyre();
+  front.position.set(0, R - 0.62, 0.16); rear.position.set(0, R, -0.5);
+  fork.add(front); bike.add(rear);
+  const torso = new THREE.Group();
+  torso.add(mesh([part(taper(0.36, 0.52, 0.22, 1.15, 0.02, 0.02), shirt, 0, 0.27, 0), part(box(0.3, 0.16, 0.24), shorts, 0, 0, 0)]));
+  const skull = mesh([part(new THREE.IcosahedronGeometry(0.115, 1), SKIN, 0, 0, 0.02), part(new THREE.SphereGeometry(0.15, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.56), helmet, 0, 0.02, 0), part(box(0.2, 0.025, 0.12), helmet, 0, 0.05, 0.16)]);
+  rider.add(torso, skull);
+  // Limbs are unit-length pieces, stretched between joints every frame.
+  const limb = (r, color) => { const m = mesh([part(cyl(r, 1, 6, r * 0.85), color)]); rider.add(m); return m; };
+  const side = [-1, 1].map((s) => ({ s, thigh: limb(0.082, shorts), shin: limb(0.052, SKIN), shoe: mesh([part(box(0.1, 0.08, 0.27), '#f0efe8', 0, 0, 0.04)]), arm: limb(0.055, shirt), fore: limb(0.042, SKIN), pedal: mesh([part(box(0.1, 0.02, 0.09), BLACK)]) }));
+  for (const l of side) { rider.add(l.shoe); bike.add(l.pedal); }
+  const A = new THREE.Vector3(), B = new THREE.Vector3(), K = new THREE.Vector3(), D = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0), bend = new THREE.Vector3();
+  const stretch = (m, a, b) => { D.subVectors(b, a); const l = D.length() || 0.001; m.position.copy(a).addScaledVector(D, 0.5); m.quaternion.setFromUnitVectors(UP, D.divideScalar(l)); m.scale.y = l; };
+  const joint = (a, b, l1, l2, way) => { // where the knee or elbow goes
+    const d = Math.min(l1 + l2 - 0.005, a.distanceTo(b)), t = (l1 * l1 - l2 * l2 + d * d) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - t * t));
+    D.subVectors(b, a).normalize(); bend.copy(way).addScaledVector(D, -way.dot(D)).normalize();
+    return K.copy(a).addScaledVector(D, t).addScaledVector(bend, h);
+  };
+  const knee = new THREE.Vector3(0, 0.3, 1), elbow = new THREE.Vector3(0.6, -0.4, -0.3), ease = (t) => t * t * (3 - 2 * t);
+  let spin = 0;
+  return {
+    root, radius: R, lamp: 0.98,
+    pose({ spin: ds, steer, lean: roll, crank, crouch, trick, down = 0, kick = 0 }) {
+      spin += ds; front.rotation.x = rear.rotation.x = spin;
+      fork.rotation.y = steer * 0.5;
+      const t = trick ? Math.min(1, trick.t) : 0, show = trick ? Math.sin(Math.min(1, t) * Math.PI) ** 0.6 : 0, hands = trick?.kind === 'hands' ? show : 0, sup = trick?.kind === 'superman' ? show : 0;
+      flip.rotation.set(trick?.kind === 'flip' ? -ease(t) * Math.PI * 2 : 0, trick?.kind === 'spin' ? trick.dir * ease(t) * Math.PI * 2 : 0, 0);
+      const fall = down ? Math.min(1, (1.5 - down) * 4) : 0;
+      lean.rotation.z = roll + fall * 1.35;
+      rider.rotation.x = fall * 1.1;
+      rider.position.set(0, fall ? 0.35 * Math.sin(Math.min(1, fall) * Math.PI) - fall * 0.25 : 0, fall * 0.9);
+      const px = 0, py = 0.99 + crouch * 0.06 - (crouch > 1.05 ? (crouch - 1) * 0.35 : 0) + sup * 0.35, pz = -0.27 - crouch * 0.1 - sup * 0.45, tilt = 0.62 + crouch * 0.28 + sup * 0.6 - hands * 0.5;
+      torso.position.set(px, py, pz); torso.rotation.x = tilt;
+      const sy = py + Math.cos(tilt) * 0.48, sz = pz + Math.sin(tilt) * 0.48;
+      skull.position.set(0, sy + 0.2 - crouch * 0.03, sz + 0.13);
+      for (const l of side) {
+        const a = crank + (l.s > 0 ? Math.PI : 0), fy = 0.33 + Math.cos(a) * 0.165, fz = -0.06 + Math.sin(a) * 0.165;
+        l.pedal.position.set(l.s * 0.15, fy, fz);
+        const out = kick && Math.sign(kick) === l.s ? Math.sin(Math.min(1, Math.abs(kick)) * Math.PI) : 0;
+        A.set(l.s * 0.1, py - 0.02, pz); B.set(l.s * (0.15 + out * 0.65), fy + 0.09 + sup * 0.75 + out * 0.4, fz - sup * 1.15);
+        joint(A, B, 0.45, 0.46, knee);
+        stretch(l.thigh, A, K); stretch(l.shin, K, B);
+        l.shoe.position.copy(B).y -= 0.04;
+        A.set(l.s * 0.2, sy, sz);
+        const c = Math.cos(steer * 0.5), q = Math.sin(steer * 0.5);
+        B.set(l.s * 0.33 * c - 0.06 * q, 1.06, 0.36 - l.s * 0.33 * q);
+        if (hands) B.lerp(new THREE.Vector3(l.s * 0.62, sy + 0.42, sz), hands);
+        elbow.x = l.s * 0.8;
+        joint(A, B, 0.3, 0.3, elbow);
+        stretch(l.arm, A, K); stretch(l.fore, K, B);
+      }
+    },
+  };
 }
 
 export const traffic = {
@@ -145,10 +190,9 @@ export const props = {
   stall: () => merge([part(box(1.8, 0.85, 0.9), '#3d7fa6', 0, 0.55, 0), part(box(2.2, 0.08, 1.5), '#d9482f', 0, 2.05, 0.1, 0.12), part(cyl(0.035, 2, 5), CHROME, 0.95, 1, 0.5), part(cyl(0.035, 2, 5), CHROME, -0.95, 1, 0.5),
     part(cyl(0.035, 2, 5), CHROME, 0.95, 1, -0.5), part(cyl(0.035, 2, 5), CHROME, -0.95, 1, -0.5), part(cyl(0.28, 0.3, 10), CHROME, 0.4, 1.12, 0), part(cyl(0.28, 0.2, 10), CHROME, -0.35, 1.07, 0)]),
   pole: () => merge([part(cyl(0.07, 5.2, 6), '#3a4a45', 0, 2.6, 0), part(box(0.06, 0.06, 1.3), '#3a4a45', 0, 5.15, 0.6)]),
-  tank: () => merge([part(cyl(0.62, 1.15, 10), '#26282a', 0, 0.6, 0), part(cyl(0.6, 0.2, 10, 0.25), '#26282a', 0, 1.27, 0)]),
+  tank: () => part(new THREE.CylinderGeometry(0.42, 0.62, 1.3, 7, 1, false), '#26282a', 0, 0.65, 0),
   pine: () => merge([part(cyl(0.22, 1.6, 5), '#5a4232', 0, 0.6, 0), ...[[2.1, 3.4, 2.6], [1.6, 3, 4.5], [1, 2.6, 6.4]].map(([r, h, y], i) => part(new THREE.ConeGeometry(r, h, 7), ['#2c5a41', '#33664a', '#3b7252'][i], 0, y, 0, 0, i))]),
   leafy: () => merge([part(cyl(0.24, 2.6, 5, 0.16), '#6a5140', 0, 1.1, 0), part(new THREE.IcosahedronGeometry(1.9, 0), '#5c8c3e', 0, 3.7, 0), part(new THREE.IcosahedronGeometry(1.35, 0), '#6d9c48', 1.05, 3.1, 0.4), part(new THREE.IcosahedronGeometry(1.2, 0), '#4f7d38', -0.95, 3.2, -0.5)]),
   darchog: () => merge([part(cyl(0.05, 6.5, 5), '#7a5a3c', 0, 3.25, 0), ...['#2f62ad', '#f5f3ea', '#c8352b', '#3c8a4a', '#edbd2d'].map((c, i) => part(box(0.02, 1.08, 0.5), c, 0, 5.8 - i * 1.1, 0.28))]),
   gondola: () => merge([part(taper(1.9, 1.1, 3, 0.95, 0.1, 0.1), '#d23b2c', 0, -2.9, 0), part(taper(1.84, 0.9, 2.9, 0.92, 0.12, 0.12), GLASS, 0, -1.95, 0), part(box(1.7, 0.14, 2.7), '#f7f4ea', 0, -1.45, 0), part(box(0.12, 1.5, 0.12), BLACK, 0, -0.7, 0)]),
-  statue: () => merge([part(box(2.6, 0.5, 2.6), '#cfc9ba', 0, 0.25, 0), part(taper(1.5, 1.9, 1.5, 0.85, 0.1, 0.1), '#ded8c8', 0, 1.4, 0), part(taper(0.62, 1.5, 0.42, 0.7, 0.05, 0.05), '#8a6a3c', 0, 3.1, 0), part(new THREE.IcosahedronGeometry(0.22, 1), '#8a6a3c', 0, 4.05, 0.05), part(cyl(0.03, 2, 5), '#5d4526', 0.42, 3.3, 0.25)]),
 };

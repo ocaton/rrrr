@@ -1,7 +1,8 @@
 // Turns the map into meshes: ground, streets, houses, signs, trees and street furniture.
 import * as THREE from 'three';
-import { FLOOR, FOOT, Squares, buildings, buildingsAt, cable, dice, eachStreet, flats, grid, ground, insideBuilding, nearestWall, parks, places, verts, ways } from './map.js';
-import { props } from './models.js';
+import { FLOOR, FOOT, RAMP, Squares, buildings, buildingsAt, cable, dice, eachStreet, flats, grid, ground, insideBuilding, nearestWall, parks, places, ramps, surface, verts, ways } from './map.js';
+import { part, props } from './models.js';
+import { buildBoards, buildLandmarks } from './landmarks.js';
 
 const rnd = dice(1975);
 const pick = (a) => a[(rnd() * a.length) | 0];
@@ -106,9 +107,12 @@ const ASPHALT = { trunk: '#5c5f63', primary: '#5c5f63', secondary: '#606367', te
 const RANK = ['path', 'steps', 'footway', 'service', 'living_street', 'residential', 'unclassified', 'tertiary', 'secondary', 'primary', 'trunk', 'pedestrian'];
 
 function buildStreets(group) {
-  const top = new Soup(), sides = new Soup(), paint = new Soup();
+  const top = new Soup(), sides = new Soup(), paint = new Soup(), flights = new Map();
+  const flight = (p) => { const k = `${Math.floor(p[0] / 200)},${Math.floor(p[1] / 200)}`; if (!flights.has(k)) flights.set(k, new Soup()); return flights.get(k); };
   const stone = col('#9c9384'), white = col('#f2efe2'), done = new Set();
-  for (const w of ways) {
+  const FLAG = ['#2f62ad', '#f5f3ea', '#c8352b', '#3c8a4a', '#edbd2d'].map(col), riser = col('#857d70');
+  ways.forEach((w, wi) => {
+    const painted = wi % 3 === 0, tone = col('#c6bead');
     const lift = 0.02 + RANK.indexOf(w.k) * 0.006, n = w.v.length, base = col(ASPHALT[w.k]), alt = base.clone().offsetHSL(0, 0, w.k === 'steps' ? -0.13 : w.k === 'pedestrian' ? -0.05 : 0.012);
     const edge = w.v.map((id, i) => {
       const p = verts[id], a = verts[w.v[Math.max(0, i - 1)]], b = verts[w.v[Math.min(n - 1, i + 1)]];
@@ -127,7 +131,16 @@ function buildStreets(group) {
     for (let i = 1; i < n; i++) {
       const a = edge[i - 1], b = edge[i], len = Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1]);
       const bands = w.k === 'steps' ? Math.max(2, Math.round(len / 0.45)) : w.k === 'pedestrian' ? Math.max(1, Math.round(len / 1.6)) : 1;
-      for (let k = 0; k < bands; k++) {
+      if (w.k === 'steps' && len > 0.05) {
+        const stair = flight(a.p); // proper treads, with painted risers on some flights
+        for (let k = 0; k < bands; k++) {
+          const t0 = k / bands, t1 = (k + 1) / bands, tread = (e0, e1) => (mix(e0, e1, t0)[1] + mix(e0, e1, t1)[1]) / 2, set = (v, y) => [v[0], y, v[2]];
+          const yL = tread(a.L, b.L), yR = tread(a.R, b.R), l0 = mix(a.L, b.L, t0), r0 = mix(a.R, b.R, t0), l1 = mix(a.L, b.L, t1), r1 = mix(a.R, b.R, t1);
+          stair.quad(set(l0, yL), set(r0, yR), set(r1, yR), set(l1, yL), k % 2 ? base : tone);
+          const nl = yL + (b.L[1] - a.L[1]) / bands, nr = yR + (b.R[1] - a.R[1]) / bands;
+          stair.quad(set(l1, yL), set(r1, yR), set(r1, nr), set(l1, nl), painted ? FLAG[(k + i) % 5] : riser);
+        }
+      } else for (let k = 0; k < bands; k++) {
         const t0 = k / bands, t1 = (k + 1) / bands;
         top.quad(mix(a.L, b.L, t0), mix(a.R, b.R, t0), mix(a.R, b.R, t1), mix(a.L, b.L, t1), (bands > 1 ? k : i) % 2 ? base : alt);
       }
@@ -152,7 +165,9 @@ function buildStreets(group) {
         top.tri([x, y + lift, z], [x + Math.cos(b) * r, y + lift, z + Math.sin(b) * r], [x + Math.cos(a) * r, y + lift, z + Math.sin(a) * r], base);
       }
     }
-  }
+  });
+  const both = lambert({ side: THREE.DoubleSide });
+  for (const f of flights.values()) group.add(f.mesh(both, false));
   group.add(top.mesh(lambert({ side: THREE.DoubleSide }), false), sides.mesh(lambert({ side: THREE.DoubleSide }), false), paint.mesh(lambert({ side: THREE.DoubleSide }), false));
 }
 
@@ -194,32 +209,64 @@ function shopfront(night) {
 }
 
 const WALLS = ['#f1e7cf', '#f4d9a8', '#e9b99a', '#bcd6c4', '#a9cbd6', '#e6c7cf', '#f3f0e6', '#d7dfae', '#e7a27c', '#c9c2dc', '#f0cf73', '#9fc7b3'];
-const TIN = ['#a63f2f', '#3b7355', '#34688f', '#8d4a34', '#5f7f8a', '#b5532f'];
+const TIN = ['#3b7355', '#2f7f57', '#4a8a63', '#a63f2f', '#34688f', '#3b7355'];
+const GREENS = ['#a9d3b0', '#c4e0c0', '#8fc49e', '#dcebd3'];
+const STYLE = { 'Lal Bazaar': { wall: '#d2553f', roof: '#2f7f57' }, 'Sikkim Legislative Assembly': { wall: '#f3ead2', roof: '#a63f2f' }, Secretariat: { wall: '#f3ead2', roof: '#2f7f57' }, 'Flower Exhibition Centre': { wall: '#e4f1ec', roof: '#a8d8cf' } };
 
 function buildHouses(group) {
   const wallMat = lambert({ map: facade(false), emissiveMap: facade(true), emissive: '#ffffff', emissiveIntensity: 0 });
   const shopMat = lambert({ map: shopfront(false), emissiveMap: shopfront(true), emissive: '#ffffff', emissiveIntensity: 0 });
   for (const m of [wallMat, shopMat]) for (const t of [m.map, m.emissiveMap]) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   const plainMat = lambert({ side: THREE.DoubleSide });
-  const chunks = new Map(), tanks = [], flags = [];
+  const chunks = new Map(), tanks = [], flags = [], concrete = col('#d8d2c4');
 
   for (const b of buildings) {
+    if (b.terrace) continue;
     const key = `${Math.floor(b.cx / 260)},${Math.floor(b.cz / 260)}`;
-    if (!chunks.has(key)) chunks.set(key, [new Soup(), new Soup(), new Soup()]);
-    const [walls, shops, plain] = chunks.get(key), p = b.p, n = b.cnt;
-    const paint = col(b.holy ? '#f7f1e2' : pick(WALLS)).offsetHSL(0, 0, (rnd() - 0.5) * 0.04), white = col('#ffffff');
+    if (!chunks.has(key)) chunks.set(key, [new Soup(), new Soup(), new Soup(), new Soup()]);
+    const [walls, shops, plain, detail] = chunks.get(key), p = b.p, n = b.cnt;
+    const look = STYLE[b.n], green = b.mall && rnd() < 0.7;
+    const paint = col(b.holy ? '#f7f1e2' : look?.wall ?? (green ? pick(GREENS) : pick(WALLS))).offsetHSL(0, 0, (rnd() - 0.5) * 0.04), white = col('#ffffff');
     const buried = Math.ceil((b.hi - b.lo) / FLOOR + 0.05), low = b.hi - buried * FLOOR, du = (rnd() * 4) | 0, dv = (rnd() * 4) | 0;
-    const gable = n === 4 && b.area < 260 && !b.holy && rnd() < 0.55, rim = gable || b.holy ? 0 : 0.85;
+    const gable = n === 4 && b.area < 260 && !b.holy && !b.mall && rnd() < 0.5, rim = gable || b.holy || look ? 0 : 0.85;
     const pt = (i, y) => [p[(i % n) * 2], y, p[(i % n) * 2 + 1]];
     for (let i = 0; i < n; i++) {
       const len = Math.hypot(p[((i + 1) % n) * 2] - p[i * 2], p[((i + 1) % n) * 2 + 1] - p[i * 2 + 1]), bays = Math.max(1, Math.round(len / 3));
       const strip = (soup, y0, y1, v0, v1, us, c, u0 = 0) => soup.quad(pt(i, y0), pt(i + 1, y0), pt(i + 1, y1), pt(i, y1), c, [u0, v0], [u0 + us, v0], [u0 + us, v1], [u0, v1]);
       const u = du / 4 + i / 4;
+      if (b.holy) { // Whitewashed walls, red window frames, a gold lintel over each
+        const A = pt(i, 0), B = pt(i + 1, 0), ex = (B[0] - A[0]) / (len || 1), ez = (B[2] - A[2]) / (len || 1), q = (s, y, o) => [A[0] + ex * s - ez * o, y, A[2] + ez * s + ex * o];
+        const pane = (s, y, w, h, o, c) => plain.quad(q(s - w, y, o), q(s + w, y, o), q(s + w * 0.9, y + h, o), q(s - w * 0.9, y + h, o), c);
+        plain.quad(pt(i, low - 1), pt(i + 1, low - 1), pt(i + 1, b.hi), pt(i, b.hi), col('#cbc3b2'));
+        plain.quad(pt(i, b.hi), pt(i + 1, b.hi), pt(i + 1, b.top), pt(i, b.top), paint);
+        const count = Math.floor(len / 3.2);
+        for (let f = 0; f < b.floors; f++) for (let k = 0; k < count; k++) {
+          const s = ((k + 0.5) / count) * len, y = b.hi + f * FLOOR + 0.6;
+          pane(s, y - 0.1, 0.92, 1.85, 0.05, col('#8f2a20')); pane(s, y + 0.1, 0.68, 1.4, 0.09, col('#26313a'));
+          pane(s, y + 0.1, 0.05, 1.4, 0.12, col('#dda92f')); pane(s, y + 1.72, 1.12, 0.22, 0.14, col('#dda92f')); pane(s, y + 1.55, 1.0, 0.18, 0.12, col('#2f62ad'));
+        }
+        plain.quad(q(0, b.top - 1.15, 0.06), q(len, b.top - 1.15, 0.06), q(len, b.top - 0.95, 0.06), q(0, b.top - 0.95, 0.06), col('#dda92f'));
+      } else {
       if (buried) strip(walls, low, b.hi, (dv - buried) / 4, dv / 4, bays / 4, paint, u);
-      if (len > 3 && !b.holy && onStreet(p, i * 2)) strip(shops, b.hi, b.hi + FLOOR, 0, 1, bays / 8, white, (du + i) / 8);
+      if (len > 3 && onStreet(p, i * 2)) strip(shops, b.hi, b.hi + FLOOR, 0, 1, bays / 8, white, (du + i) / 8);
       else strip(walls, b.hi, b.hi + FLOOR, dv / 4, (dv + 1) / 4, bays / 4, paint, u);
       if (b.floors > 1) strip(walls, b.hi + FLOOR, b.top, (dv + 1) / 4, (dv + b.floors) / 4, bays / 4, paint, u);
+      }
       if (rim) plain.quad(pt(i, b.top), pt(i + 1, b.top), pt(i + 1, b.top + rim), pt(i, b.top + rim), paint);
+      if (green) for (let f = 1; f <= b.floors; f++) plain.quad(...[[i, 0], [i + 1, 0], [i + 1, 0.28], [i, 0.28]].map(([j, up]) => { const q = pt(j, b.hi + f * FLOOR - 0.14 + up), d = Math.hypot(q[0] - b.cx, q[2] - b.cz) || 1; return [q[0] + ((q[0] - b.cx) / d) * 0.16, q[1], q[2] + ((q[2] - b.cz) / d) * 0.16]; }), white);
+      // Balconies stacked up the front, the way houses here are built
+      if (len > 5 && !b.holy && !look && b.floors > 1 && (onStreet(p, i * 2) || (b.area > 60 && rnd() < 0.3))) {
+        const A = pt(i, 0), B = pt(i + 1, 0), ex = (B[0] - A[0]) / len, ez = (B[2] - A[2]) / len, out = b.mall ? 0.7 : 1, rail = col(pick(['#f7f4ea', '#2f7f57', '#f7f4ea', '#a63f2f', '#34688f']));
+        const q = (s, o, y) => [A[0] + ex * s - ez * o, y, A[2] + ez * s + ex * o], e = 0.35, l = len - 0.35;
+        for (let f = 1; f < b.floors; f++) {
+          const y = b.hi + f * FLOOR + 0.05;
+          detail.quad(q(e, 0, y), q(l, 0, y), q(l, out, y), q(e, out, y), concrete);
+          detail.quad(q(e, out, y - 0.18), q(l, out, y - 0.18), q(l, out, y), q(e, out, y), concrete);
+          detail.quad(q(e, out, y + 0.32), q(l, out, y + 0.32), q(l, out, y + 0.95), q(e, out, y + 0.95), rail);
+          detail.quad(q(e, 0, y + 0.32), q(e, out, y + 0.32), q(e, out, y + 0.95), q(e, 0, y + 0.95), rail);
+          detail.quad(q(l, 0, y + 0.32), q(l, out, y + 0.32), q(l, out, y + 0.95), q(l, 0, y + 0.95), rail);
+        }
+      }
       if (b.holy) plain.quad(pt(i, b.top - 0.9), pt(i + 1, b.top - 0.9), pt(i + 1, b.top + 0.1), pt(i, b.top + 0.1), col('#9c2f24'));
     }
     const pts = Array.from({ length: n }, (_, i) => new THREE.Vector2(p[i * 2], p[i * 2 + 1]));
@@ -232,9 +279,12 @@ function buildHouses(group) {
       plain.quad(c[0], c[1], r1, r0, tin); plain.quad(c[2], c[3], r0, r1, tin.clone().offsetHSL(0, 0, -0.03));
       plain.tri(c[3], c[0], r0, paint); plain.tri(c[1], c[2], r1, paint);
     } else {
-      const roof = col(b.holy ? '#c9952b' : pick(['#b9b2a4', '#a8a297', '#c2b8a6', '#8f9c90']));
+      const roof = col(b.holy ? '#c9952b' : look?.roof ?? pick(['#b9b2a4', '#a8a297', '#c2b8a6', '#8f9c90']));
       for (const t of THREE.ShapeUtils.triangulateShape(pts, [])) plain.tri(...[t[0], t[2], t[1]].map((i) => [pts[i].x, b.top + 0.02, pts[i].y]), roof);
-      if (b.holy) { // A golden, stepped roof
+      if (look) { // A broad hipped roof with eaves
+        const ring = (k, y) => pts.map((q) => [b.cx + (q.x - b.cx) * k, y, b.cz + (q.y - b.cz) * k]), lv = [ring(1.07, b.top - 0.1), ring(0.45, b.top + 2.6), ring(0.02, b.top + 3.4)];
+        lv.forEach((r, k) => k && r.forEach((q, i) => plain.quad(lv[k - 1][i], lv[k - 1][(i + 1) % n], r[(i + 1) % n], q, roof)));
+      } else if (b.holy) { // A golden, stepped roof
         const ring = (k, y) => pts.map((q) => [b.cx + (q.x - b.cx) * k, y, b.cz + (q.y - b.cz) * k]);
         const lv = [ring(1.12, b.top + 0.1), ring(0.55, b.top + 2.4), ring(0.5, b.top + 3.6), ring(0.62, b.top + 3.7), ring(0.06, b.top + 6)];
         lv.forEach((r, k) => k && r.forEach((q, i) => plain.quad(lv[k - 1][i], lv[k - 1][(i + 1) % n], r[(i + 1) % n], q, k === 2 ? col('#9c2f24') : col('#dda92f'))));
@@ -245,11 +295,12 @@ function buildHouses(group) {
       }
     }
   }
-  for (const [walls, shops, plain] of chunks.values()) {
+  for (const [key, [walls, shops, plain, detail]] of chunks) {
+    if (detail.p.length) nearby(group, detail.mesh(plainMat, false), key.split(',').map((v) => (+v + 0.5) * 260), matchMedia('(pointer: coarse)').matches ? 260 : 420);
     group.add(walls.mesh(wallMat), plain.mesh(plainMat));
     if (shops.p.length) group.add(shops.mesh(shopMat));
   }
-  group.add(scatter(props.tank(), tanks), scatter(props.darchog(), flags));
+  group.add(scatter(props.tank(), tanks, { shadow: false }), scatter(props.darchog(), flags));
   return [wallMat, shopMat];
 }
 const SHOPPING = new Set(['pedestrian', 'tertiary', 'primary', 'trunk', 'living_street', 'secondary']);
@@ -260,6 +311,11 @@ function onStreet(p, i) {
   eachStreet((p[i] + p[j]) / 2 - (ez / len) * 3.4, (p[i + 1] + p[j + 1]) / 2 + (ex / len) * 3.4, 0.8, (w) => { if (SHOPPING.has(w.k)) yes = true; });
   return yes;
 }
+
+// Fine detail is only drawn close by
+const close = [];
+function nearby(group, mesh, [x, z], reach) { group.add(mesh); close.push({ mesh, x, z, reach }); }
+const showNearby = (eye) => { for (const c of close) c.mesh.visible = Math.hypot(c.x - eye.x, c.z - eye.z) < c.reach; };
 
 const furniture = new THREE.MeshLambertMaterial({ vertexColors: true });
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), V = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
@@ -278,8 +334,8 @@ function scatter(geo, list, { colors, scale, mat = furniture, shadow = true } = 
 
 // ---------- Signs ----------
 const ROADSIDE = [
-  ['Slow down.', 'The view is free.'], ['Hairpin ahead.', 'So is home.'], ['Honk gently.', 'The hills are asleep.'], ['Momos wait.', 'Drive like it.'],
-  ['Hurry burns fuel.', 'Patience burns nothing.'], ['Clouds have', 'right of way.'], ['Brakes first.', 'Selfies later.'], ['Easy on the bends,', 'champion.'],
+  ['Slow down.', 'The view is free.'], ['Hairpin ahead.', 'So is home.'], ['Honk gently.', 'The hills are asleep.'], ['Momos wait.', 'Ride like it.'],
+  ['Stairs ahead.', 'Knees soft.'], ['Clouds have', 'right of way.'], ['Brakes first.', 'Selfies later.'], ['Easy on the bends,', 'champion.'],
 ];
 function buildSigns(group) {
   const CW = 512, CH = 96, COLS = 4, ROWS = 21, schemes = [['#1f4e79', '#fff'], ['#b3271e', '#fff'], ['#f4f1e6', '#1e2a2a'], ['#f0b323', '#2a1c06'], ['#1f6b45', '#fff'], ['#6b2350', '#fde9c9']];
@@ -407,7 +463,7 @@ function buildTrees(group) {
   }
   const pine = props.pine(), leafy = props.leafy(), c = new THREE.Color();
   for (const [key, list] of chunks)
-    group.add(scatter(key.endsWith('1') ? pine : leafy, list, { scale: () => 0.75 + rnd() * 0.85, colors: () => c.setHSL(0.1 + rnd() * 0.1, 0.25, 0.82 + rnd() * 0.14) }));
+    nearby(group, scatter(key.endsWith('1') ? pine : leafy, list, { scale: () => 0.75 + rnd() * 0.85, colors: () => c.setHSL(0.1 + rnd() * 0.1, 0.25, 0.82 + rnd() * 0.14) }), key.split(',').slice(0, 2).map((v) => (+v + 0.5) * 300), 1100);
 }
 
 // ---------- Things you can knock over ----------
@@ -528,7 +584,8 @@ export function glowMaterial(color) {
 function buildRopeway(group) {
   const cars = [], line = new Soup(), dark = col('#2c3033');
   for (const c of cable) {
-    const pts = c.map(([x, z]) => new THREE.Vector3(x, ground(x, z) + 16, z));
+    const station = (x, z) => [[-750, 1177], [-230, 671], [-71, 528]].some((q) => Math.hypot(q[0] - x, q[1] - z) < 25);
+    const pts = c.map(([x, z]) => new THREE.Vector3(x, ground(x, z) + (station(x, z) ? 11 : 16), z));
     for (let i = 1; i < pts.length; i++) pts[i].y = Math.max(pts[i].y, pts[i - 1].y - 200);
     const dir = pts[pts.length - 1].clone().sub(pts[0]).setY(0).normalize(), off = new THREE.Vector3(dir.z, 0, -dir.x).multiplyScalar(2.6);
     const path = (t, s) => {
@@ -542,6 +599,7 @@ function buildRopeway(group) {
       line.quad([a.x, a.y + 0.05, a.z], [b.x, b.y + 0.05, b.z], [b.x, b.y - 0.05, b.z], [a.x, a.y - 0.05, a.z], dark);
     }
     for (const p of pts) {
+      if (station(p.x, p.z)) continue; // the station holds the cable up
       const t = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 1.1, 18, 6), new THREE.MeshLambertMaterial({ color: '#8d9693' }));
       t.position.set(p.x, p.y - 9, p.z);
       const bar = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 6.4), t.material);
@@ -562,23 +620,72 @@ function buildRopeway(group) {
   return cars;
 }
 
+// ---------- Handrails, kickers and valley mist ----------
+function buildRails(group) {
+  const s = new Soup(), posts = [], green = col('#2f8f5f');
+  for (const w of ways) {
+    if (w.k !== 'steps') continue;
+    let run = 0;
+    for (let i = 1; i < w.v.length; i++) {
+      const a = verts[w.v[i - 1]], b = verts[w.v[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.3) continue;
+      const nx = (b[1] - a[1]) / len, nz = -(b[0] - a[0]) / len, e = (p, up) => [p[0] + nx * (p[3] / 2 + 0.08), p[2] + up, p[1] + nz * (p[3] / 2 + 0.08)];
+      let clash = false;
+      for (const p of [a, b]) { const q = e(p, 0); eachStreet(q[0], q[2], 0.15, (o, h) => { if (o !== w && Math.abs(h - p[2]) < 2) clash = true; }); }
+      if (clash) continue;
+      for (const up of [0.55, 0.95]) s.quad(e(a, up), e(b, up), e(b, up + 0.07), e(a, up + 0.07), green);
+      if ((run += len) > 2.2) { run = 0; const q = e(b, 0.4); posts.push([...q, 0]); }
+    }
+  }
+  group.add(s.mesh(lambert({ side: THREE.DoubleSide }), false), scatter(part(new THREE.BoxGeometry(0.07, 1.2, 0.07), '#2f8f5f'), posts, { shadow: false }));
+}
+function buildRamps(group) {
+  const s = new Soup(), wood = [col('#b98a4e'), col('#a87a40')], edge = col('#f6c21c'), dark = col('#6d4f2a');
+  for (const r of ramps) {
+    const at = (u, v, up) => { const x = r.x + r.dx * u + r.dz * v, z = r.z + r.dz * u - r.dx * v; return [x, surface(x, z, r.y + 0.6).h + up, z]; }, W = RAMP.wide / 2, N = 7;
+    // Ask for the bare street under the ramp, since surface() already includes it
+    const bare = (u, v) => { const p = at(u, v, 0); let best = null; eachStreet(p[0], p[2], 0.4, (w, h, d) => { if (Math.abs(h - r.y) < 2.5 && (!best || d < best.d)) best = { h, d }; }); p[1] = (best?.h ?? r.y) + 0.07; return p; };
+    const up = (u, v) => { const p = bare(u, v); p[1] += (RAMP.high * u) / RAMP.long; return p; };
+    for (let k = 0; k < N; k++) {
+      const a = (k / N) * RAMP.long, b = ((k + 1) / N) * RAMP.long, c = k === N - 1 ? edge : wood[k % 2];
+      s.quad(up(a, W), up(a, -W), up(b, -W), up(b, W), c);
+      for (const v of [W, -W]) s.quad(bare(a, v), bare(b, v), up(b, v), up(a, v), dark);
+    }
+    s.quad(bare(RAMP.long, W), bare(RAMP.long, -W), up(RAMP.long, -W), up(RAMP.long, W), dark);
+  }
+  group.add(s.mesh(lambert({ side: THREE.DoubleSide })));
+}
+function buildMist(group) {
+  const map = canvas(256, 128, (g) => {
+    for (let i = 0; i < 16; i++) {
+      const x = 50 + rnd() * 156, y = 50 + rnd() * 30, r = 22 + rnd() * 26, f = g.createRadialGradient(x, y, 0, x, y, r);
+      f.addColorStop(0, 'rgba(255,255,255,.3)'); f.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = f; g.fillRect(0, 0, 256, 128);
+    }
+  });
+  const mat = new THREE.SpriteMaterial({ map, transparent: true, opacity: 0.55, depthWrite: false }), list = [];
+  for (let i = 0; i < 22; i++) { // low in the valley to the west and south, never across the streets you ride
+    const m = new THREE.Sprite(mat), x = grid.x0 - 80 - rnd() * 420, z = grid.z0 + rnd() * (grid.nz * grid.cell + 200), y = 200 + rnd() * 190;
+    m.scale.set(330 + rnd() * 260, 70 + rnd() * 50, 1); group.add(m); list.push([m, x, y, z, rnd() * 6]);
+  }
+  return (t) => { for (const [m, x, y, z, k] of list) m.position.set(x + Math.sin(t * 0.02 + k) * 70, y, z + Math.sin(t * 0.013 + k * 2) * 90); };
+}
+
 export function buildTown(scene) {
   const group = new THREE.Group(), clock = { value: 0 };
   scene.add(group);
   buildGround(group);
   buildStreets(group);
+  buildLandmarks(group);
   const [walls, shops] = buildHouses(group);
+  buildBoards(group);
   const [signs, boards] = buildSigns(group);
   buildFlags(group, clock);
   buildTrees(group);
   const { loose, bulbs, glow } = buildFurniture(group);
   const gondolas = buildRopeway(group);
-  const gandhi = places.find((p) => p[0] === 'Mahatma Gandhi Statue') ?? null;
-  const mall = ways.find((w) => w.n === 'Mahatma Gandhi Marg'), end = verts[mall.v[0]];
-  const statue = new THREE.Mesh(props.statue(), furniture);
-  statue.position.set(gandhi ? gandhi[2] : end[0], end[2], gandhi ? gandhi[3] : end[1]);
-  statue.castShadow = true;
-  if (gandhi) group.add(statue);
+  buildRails(group);
+  buildRamps(group);
+  const drift = buildMist(group);
 
   const day = col('#8b8f88'), lit = col('#ffe3ad');
   return {
@@ -589,6 +696,6 @@ export function buildTown(scene) {
       bulbs.color.lerpColors(day, lit, n);
       glow.opacity = n * 0.55; glow.visible = n > 0.02;
     },
-    update(time) { clock.value = time; for (const g of gondolas) g(time); },
+    update(time, eye) { if (eye) showNearby(eye); clock.value = time; for (const g of gondolas) g(time); drift(time); },
   };
 }

@@ -1,6 +1,6 @@
 // Other road users: cars that keep left and follow the streets, and people who get out of the way.
 import * as THREE from 'three';
-import { dice, trafficLinks, verts, ways } from './map.js';
+import { FOOT, dice, trafficLinks, verts, ways } from './map.js';
 import { paintwork, personParts, traffic as KINDS } from './models.js';
 import { glowMaterial } from './town.js';
 
@@ -41,7 +41,7 @@ export class Traffic {
   /** Moves everyone. Returns what the player ran into, if anything. */
   update(dt, player, onHonk) {
     let bump = null;
-    const px = player.pos.x, pz = player.pos.z, py = player.pos.y, pr = player.kind === 'car' ? 1.35 : 0.75;
+    const px = player.pos.x, pz = player.pos.z, py = player.pos.y, pr = 0.55;
     this.cars.forEach((c, n) => {
       let A = verts[c.a], B = verts[c.b], len = Math.hypot(B[0] - A[0], B[1] - A[1]) || 0.1;
       const hx = Math.sin(c.yaw), hz = Math.cos(c.yaw);
@@ -102,13 +102,13 @@ const SHIRTS = ['#c0392b', '#2f6f8f', '#e0b23a', '#3f7f56', '#efeadd', '#7a4a78'
 export class People {
   constructor(scene, count = 150) {
     // Mostly on MG Marg, the rest on footpaths and quiet lanes
-    const paths = ways.filter((w) => w.v.length > 5 && (w.k === 'pedestrian' || w.k === 'footway' || w.k === 'living_street'));
+    const paths = ways.filter((w) => w.v.length > 5 && (FOOT.has(w.k) || w.k === 'pedestrian' || w.k === 'living_street'));
     const mall = paths.filter((w) => w.n === 'Mahatma Gandhi Marg'), all = mall.length ? mall : paths;
     const { body, rest } = personParts();
     this.body = new THREE.InstancedMesh(body, paintwork, count);
     this.rest = new THREE.InstancedMesh(rest, paintwork, count);
     this.list = Array.from({ length: count }, (_, i) => {
-      const w = i < count * 0.62 ? all[i % all.length] : paths[(rnd() * paths.length) | 0];
+      const w = i < count * 0.4 ? all[i % all.length] : paths[(rnd() * paths.length) | 0];
       this.body.setColorAt(i, new THREE.Color(SHIRTS[(rnd() * SHIRTS.length) | 0]));
       return { w, s: rnd() * (w.v.length - 1.01), dir: rnd() < 0.5 ? 1 : -1, v: 0.7 + rnd() * 0.7, off: (rnd() - 0.5) * 0.78, dodge: 0, hop: 0, phase: rnd() * 6, size: 0.9 + rnd() * 0.2 };
     });
@@ -124,7 +124,8 @@ export class People {
       const ux = (B[0] - A[0]) / len, uz = (B[1] - A[1]) / len, w = A[3] + (B[3] - A[3]) * t;
       let x = A[0] + (B[0] - A[0]) * t + uz * w * p.off, z = A[1] + (B[1] - A[1]) * t - ux * w * p.off, y = A[2] + (B[2] - A[2]) * t;
       // Hop clear of anything coming at speed; nobody ever gets hit.
-      const ex = x + (p.ox ?? 0) - player.pos.x, ez = z + (p.oz ?? 0) - player.pos.z, d = Math.hypot(ex, ez) || 1, safe = 2.6 + player.speed * 0.13;
+      const ex = x + (p.ox ?? 0) - player.pos.x, ez = z + (p.oz ?? 0) - player.pos.z, d = Math.hypot(ex, ez) || 1, safe = 2.4 + player.speed * 0.13 + (player.bell > 0 ? 7 : 0);
+      if (d < 1.7 && player.speed > 7) player.close = p; // a near miss is worth something
       if (d < safe && Math.abs(y - player.pos.y) < 3) {
         const push = Math.min((safe - d) * 9, 16) * dt;
         p.ox = (p.ox ?? 0) + (ex / d) * push; p.oz = (p.oz ?? 0) + (ez / d) * push;

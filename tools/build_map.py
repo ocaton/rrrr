@@ -21,7 +21,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 LAT, LON = 27.328451, 88.614286
-SOUTH, WEST, NORTH, EAST = 27.3200, 88.6065, 27.3365, 88.6215
+SOUTH, WEST, NORTH, EAST = 27.3140, 88.6030, 27.3400, 88.6225
 CELL = 5
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / '.cache'
@@ -83,7 +83,7 @@ near = Heights(15, SOUTH - .004, WEST - .004, NORTH + .004, EAST + .004, blur=3.
 
 # ---------- Streets ----------
 WIDTH = {'trunk': 9.5, 'primary': 9.5, 'secondary': 9, 'tertiary': 8, 'unclassified': 7, 'residential': 6.5,
-         'living_street': 6.5, 'service': 5.5, 'pedestrian': 10, 'footway': 2.8, 'path': 2.6, 'steps': 3}
+         'living_street': 6.5, 'service': 5.5, 'pedestrian': 10, 'footway': 3.4, 'path': 3.2, 'steps': 3.4}
 FOOT = {'footway', 'path', 'steps'}
 verts, ids, ways, plazas = [], {}, [], []
 def vertex(x, z, key=None):
@@ -164,12 +164,19 @@ for e in elements:
 drive_lines = [LineString(P[w['v']]) for w in ways if w['k'] not in FOOT]
 line_tree = STRtree(drive_lines)
 def road_gap(p): return p.distance(drive_lines[line_tree.nearest(p)])
+# Cut buildings back wherever a street, path or stairway needs room to ride through.
+corridors = [LineString(P[w['v']]).buffer(1.75 if w['k'] in FOOT else 2.8, cap_style='flat') for w in ways]
+corridor_tree = STRtree(corridors)
 kept, dropped = [], 0
 for p, t in real:
-    for _ in range(8):
-        if road_gap(p) >= 2.7: break
-        p = affinity.scale(p, .88, .88)
-    if road_gap(p) >= 2.7 and p.area > 10: kept.append((p, t, 0))
+    was = p.area
+    for i in corridor_tree.query(p, predicate='intersects'):
+        p = p.difference(corridors[i])
+        if p.geom_type != 'Polygon': p = max(p.geoms, key=lambda g: g.area) if not p.is_empty else Polygon()
+        if p.is_empty: break
+    p = p.buffer(-.15).buffer(.15) if not p.is_empty else p
+    if p.geom_type == 'MultiPolygon': p = max(p.geoms, key=lambda g: g.area)
+    if p.area > 10 and p.area > was * .2: kept.append((Polygon(p.exterior), t, 0))
     else: dropped += 1
 
 open_ground = {}
@@ -178,7 +185,9 @@ for e in elements:
     k = t.get('leisure') or {'recreation_ground': 'park'}.get(t.get('landuse'))
     if e['type'] == 'way' and k in ('stadium', 'pitch', 'park', 'playground') and len(e['geometry']) > 3:
         open_ground.setdefault(k, []).append(poly(e['geometry']))
-clear = [p for v in open_ground.values() for p in v] + [Polygon(p) for p in plazas if len(p) > 3]
+# Plots for the landmarks modelled by hand: x, z, clear radius. Keep in step with src/landmarks.js.
+PLOTS = {'chorten': (-884, 1386, 14)}
+clear = [Point(x, z).buffer(r) for x, z, r in PLOTS.values()] + [p for v in open_ground.values() for p in v] + [Polygon(p) for p in plazas if len(p) > 3]
 
 # Where the map has streets but no outlines yet, add plausible neighbours.
 tree_pts = [p for p, _, _ in kept]
@@ -204,7 +213,28 @@ for w in sorted(ways, key=lambda w: w.get('n') != 'Mahatma Gandhi Marg'):  # the
             if not mall and abs(e - w_) + abs(s_ - n_) > 19: continue  # too steep to build on
             q = affinity.rotate(box(cx - wide / 2, cz - deep / 2, cx + wide / 2, cz + deep / 2), ang, use_radians=True)
             if blocked_p.intersects(q) or len(real_tree.query(q, predicate='dwithin', distance=.2 if mall else 1.2)): continue
-            if any(q.distance(o) < (.15 if mall else 1.2) for o in added): continue
+            if any(abs(o.centroid.x - cx) < 24 and abs(o.centroid.y - cz) < 24 and q.distance(o) < (.15 if mall else 1.2) for o in added): continue
+            added.append(q)
+# Gangtok climbs its hillsides in layers, so put a looser second and third row behind the first.
+fresh = len(added)
+for w in ways:
+    line = LineString(P[w['v']])
+    if w['k'] in ('pedestrian', 'trunk') or line.length < 20: continue
+    for side, row in ((-1, 14), (1, 14), (-1, 27), (1, 27)):
+        s = random.uniform(4, 16)
+        while s < line.length - 4:
+            wide, deep = random.uniform(7, 12), random.uniform(7, 10)
+            a, b = line.interpolate(s - 1), line.interpolate(s + 1)
+            ang = math.atan2(b.y - a.y, b.x - a.x)
+            off = WIDTH[w['k']] / 2 + row + random.uniform(-1, 2)
+            cx, cz = (a.x + b.x) / 2 - math.sin(ang) * off * side, (a.y + b.y) / 2 + math.cos(ang) * off * side
+            s += wide + random.uniform(3, 15)
+            if random.random() < .35 or not inside(cx, cz): continue
+            e, w_, s_, n_ = near.at([cx + 8, cx - 8, cx, cx], [cz, cz, cz + 8, cz - 8])
+            if abs(e - w_) + abs(s_ - n_) > 17: continue
+            q = affinity.rotate(box(cx - wide / 2, cz - deep / 2, cx + wide / 2, cz + deep / 2), ang + random.uniform(-.12, .12), use_radians=True)
+            if blocked_p.intersects(q) or len(real_tree.query(q, predicate='dwithin', distance=1.8)): continue
+            if any(abs(o.centroid.x - cx) < 22 and abs(o.centroid.y - cz) < 22 and q.distance(o) < 1.8 for o in added): continue
             added.append(q)
 kept += [(p, {}, 1) for p in added]
 
@@ -215,7 +245,7 @@ W = np.zeros(len(P))
 for w in ways:
     for i in w['v']:
         d = all_polys[btree.nearest(Point(P[i]))].distance(Point(P[i]))
-        W[i] = max(W[i], max(2.2 if w['k'] in FOOT else 4.8, min(WIDTH[w['k']], 2 * d - .5)))
+        W[i] = max(W[i], max(3 if w['k'] in FOOT else 4.8, min(WIDTH[w['k']], 2 * d - .5)))
 for _ in range(4): W = np.array([min(W[i], .5 * W[i] + .5 * np.mean([W[j] for j in nb])) if (nb := nb_all[i]) else W[i] for i in range(len(P))])
 
 # ---------- Ground ----------
