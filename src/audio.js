@@ -1,5 +1,5 @@
 // Every sound is made on the spot, nothing is downloaded: the bike, the town around you, and the music.
-const vol = { ride: 0.8, town: 0.7, music: 0.5 }, LOUD = { ride: 0.95, town: 0.9, music: 1.25 };
+const vol = { ride: 0.8, town: 0.7, music: 0.3 }, LOUD = { ride: 0.95, town: 0.9, music: 0.8 };
 const MASTER = 2.4; // the limiter after it catches the peaks
 let ctx, out, bus = {}, echo, n = {}, muted = false, hushed = false, made = null;
 
@@ -97,7 +97,7 @@ export function hush(on) { hushed = on; if (ctx) { glide(bus.ride.gain, level('r
 
 // ---------- The bike ----------
 // What each kind of ground sounds like: [pitch of the hiss, hiss, gravel, low rumble]
-const GROUND = { trail: [900, 0.05, 0.5, 0.22], path: [800, 0.06, 0.3, 0.18], steps: [500, 0.05, 0.04, 0.3], footway: [620, 0.09, 0.03, 0.14], pedestrian: [560, 0.1, 0.02, 0.15], service: [800, 0.09, 0.09, 0.1] }, ROAD = [760, 0.1, 0.015, 0.05], GRASS = [600, 0.12, 0.12, 0.16];
+const GROUND = { trail: [900, 0.05, 0.5, 0.22], path: [800, 0.06, 0.3, 0.18], steps: [500, 0.05, 0.04, 0.3], footway: [620, 0.09, 0.03, 0.14], pedestrian: [560, 0.1, 0.02, 0.15], service: [800, 0.09, 0.09, 0.1], plank: [420, 0.05, 0.02, 0.2], roof: [700, 0.09, 0.05, 0.14] }, ROAD = [760, 0.1, 0.015, 0.05], GRASS = [600, 0.12, 0.12, 0.16];
 let stair = 0, last = 0;
 export function rideSound({ speed: v, gas, brake = 0, slide, air, ground, onRoad = true, hub = 1, crank = 0 }) {
   if (!ctx) return;
@@ -112,7 +112,20 @@ export function rideSound({ speed: v, gas, brake = 0, slide, air, ground, onRoad
   glide(n.squeal.gain, brake > 0.5 && !air && v > 1.5 && v < 6 ? 0.012 * hub : 0, 0.09); glide(n.squealer, 900 + v * 16);
   glide(n.skid.g, air ? 0 : Math.min(0.17, Math.max(0, slide - 1.6) * 0.055), 0.04); glide(n.skid.f, gravel > 0.1 ? 900 : 1700);
   glide(n.wind.g, Math.min(0.26, v * v * 0.0007) * (air ? 1.3 : 1), 0.1); glide(n.wind.f, 260 + v * 42, 0.1); glide(n.whistle.g, Math.min(0.05, Math.max(0, v - 9) ** 2 * 0.0006), 0.15); glide(n.whistle.f, 800 + v * 45, 0.2);
-  if (ground === 'steps' && !air && v > 1.2) { stair += Math.min(v / 0.42, 13) * dt; if (stair > 1) { stair = 0; hit(made.white, { vol: 0.13 + Math.min(0.16, v * 0.013), len: 0.07, f: 950, to: 160, rate: 0.8 + Math.random() * 0.3 }); tone(118 + Math.random() * 24, { vol: 0.09, len: 0.06, slide: 62 }); } } else stair = 0.8;
+  if (ground === 'plank' && !air && v > 1.2) { stair += Math.min(v / 0.6, 12) * dt; if (stair > 1) { stair = 0; tone(150 + Math.random() * 60, { vol: 0.055, len: 0.07, slide: 90 }); hit(made.white, { vol: 0.045, len: 0.04, f: 700, to: 260 }); } } // boards rattle
+  else if (ground === 'steps' && !air && v > 1.2) { stair += Math.min(v / 0.42, 13) * dt; if (stair > 1) { stair = 0; hit(made.white, { vol: 0.13 + Math.min(0.16, v * 0.013), len: 0.07, f: 950, to: 160, rate: 0.8 + Math.random() * 0.3 }); tone(118 + Math.random() * 24, { vol: 0.09, len: 0.06, slide: 62 }); } } else stair = 0.8;
+}
+/** Something breaking. `v` is how loud, for things further off. */
+export function smash(how, v = 1, pan = 0) {
+  if (!ctx) return;
+  const o = { pan, wet: 0.12 }, r = Math.random;
+  if (how === 'glass') { hit(made.white, { ...o, vol: 0.34 * v, len: 0.16, type: 'highpass', f: 3200 }); for (let i = 0; i < 11; i++) tone(2300 + r() * 4200, { ...o, at: 0.02 + r() * r() * 0.6, vol: 0.05 * v, len: 0.08 + r() * 0.2, pan: pan + r() * 0.5 - 0.25 }); }
+  else if (how === 'wood') { for (let i = 0; i < 5; i++) { const at = i * 0.035 + r() * 0.03; hit(made.grit, { ...o, at, vol: (1.3 / (i + 1)) * v, len: 0.13, type: 'bandpass', f: 900 + r() * 900, to: 400, q: 1.1 }); tone(230 + r() * 190, { ...o, at, vol: (0.42 / (i + 1)) * v, len: 0.08, slide: 120, type: 'triangle' }); } }
+  else if (how === 'card') { hit(made.white, { ...o, vol: 1.1 * v, len: 0.18, type: 'bandpass', f: 480, to: 260, q: 0.8 }); tone(130, { ...o, vol: 0.42 * v, len: 0.12, slide: 70 }); }
+  else if (how === 'pot') { hit(made.grit, { ...o, vol: 1.6 * v, len: 0.2, type: 'bandpass', f: 1700, to: 800, q: 0.9 }); for (let i = 0; i < 5; i++) tone(850 + r() * 1100, { ...o, at: r() * 0.22, vol: 0.12 * v, len: 0.06, type: 'triangle' }); }
+  else if (how === 'metal') for (let i = 0; i < 4; i++) { const f = 420 + r() * 420, at = i * 0.07 + r() * 0.04; for (const m of [1, 2.76, 5.4]) tone(f * m, { ...o, at, vol: (0.11 / m / (i * 0.5 + 1)) * v, len: 0.35 / m + 0.06 }); }
+  else if (how === 'plastic') { tone(165, { ...o, vol: 0.42 * v, len: 0.22, slide: 78 }); hit(made.white, { ...o, vol: 0.25 * v, len: 0.1, f: 900, to: 300 }); tone(120, { ...o, at: 0.24, vol: 0.16 * v, len: 0.14, slide: 70 }); }
+  else hit(made.white, { ...o, vol: 0.6 * v, len: 0.3, type: 'bandpass', f: 700, to: 1700, q: 0.7 }); // cloth
 }
 /** A knock, bump or landing. */
 export function thud(force) {
@@ -165,34 +178,24 @@ export function townSound(dt, { crowd = 0, woods = 0, road = 0, temple = 0, nigh
 }
 
 // ---------- Music ----------
-// An original tune on five notes (D E F# A B), the scale of many hill songs: plucked strings, a flute over the top on
-// some passes, and a hand drum that joins in for races.
+// Kept in the background: slow chords and the odd plucked string on five notes (D E F# A B).
 const NOTES = [146.83, 164.81, 185, 220, 246.94, 293.66, 329.63, 369.99, 440, 493.88, 587.33, 659.26], BASS = [73.42, 82.41, 98, 110, 123.47];
-const _ = null;
-const PHRASES = [ // two bars of eighth notes each: places in NOTES, _ for a rest
-  [5, _, 7, 8, _, 7, 5, _, 6, _, 5, 4, 3, _, _, _], [3, _, 5, 6, _, 5, 7, _, 6, _, 5, 3, 5, _, _, _],
-  [8, _, 9, 8, 7, _, 5, _, 7, _, 6, 5, 6, _, _, _], [8, _, 7, 5, 6, _, 4, _, 3, 4, 5, _, 5, _, _, _],
-  [5, 7, 8, _, 10, _, 9, 8, 9, _, 8, 7, 8, _, _, _], [10, _, 9, 8, 7, _, 8, 7, 5, _, 6, 4, 5, _, _, _],
-], SONG = [0, 1, 0, 3, 2, 3, 2, 1, 4, 5, 4, 3, 0, 1, 2, 3], ROOTS = [0, 4, 2, 3, 0, 2, 3, 0];
 const song = { mode: 'calm', next: 0, step: 0, rest: 0 };
 /** 'calm' for menus and free riding, 'race' for something with more push. */
 export function setMusic(mode) { if (song.mode !== mode) { song.mode = mode; song.step = 0; song.rest = 0; if (ctx) song.next = ctx.currentTime + 0.25; } }
-function string(buf, at, v, pan = 0) { const t = Math.max(ctx.currentTime, at), s = ctx.createBufferSource(), g = gain(v), p = ctx.createStereoPanner(), f = filter('lowpass', 3400); s.buffer = buf; p.pan.value = pan; s.connect(f).connect(g).connect(p).connect(bus.music); p.connect(gain(0.3, echo)); s.start(t); }
-const drum = (at, low, v) => { const o = { at: Math.max(0, at - ctx.currentTime), dest: bus.music }; tone(low ? 128 : 285, { ...o, vol: v, len: low ? 0.32 : 0.12, slide: low ? 74 : 240, wet: 0.08 }); hit(made.white, { ...o, vol: v * 0.3, len: 0.035, type: 'bandpass', f: low ? 700 : 2200 }); };
-/** Write out the tune as far as time `until`. */
+function string(buf, at, v, pan = 0) { const t = Math.max(ctx.currentTime, at), s = ctx.createBufferSource(), g = gain(v), p = ctx.createStereoPanner(), f = filter('lowpass', 1500); s.buffer = buf; p.pan.value = pan; s.connect(f).connect(g).connect(p).connect(bus.music); p.connect(gain(0.3, echo)); s.start(t); }
+/** Write out the music as far as time `until`: a soft chord now and then, a few quiet notes over it, and a lot of room. */
+const CHORDS = [[0, 2, 3], [4, 0, 2], [2, 3, 5], [3, 1, 4]];
 export function musicTo(until) {
   if (!ctx || !vol.music) return;
   if (song.next < ctx.currentTime - 0.5) song.next = ctx.currentTime + 0.1;
-  const race = song.mode === 'race', beat = race ? 0.232 : 0.335;
+  const race = song.mode === 'race';
   while (song.next < until) {
-    const t = song.next + (song.step % 2 && !race ? 0.018 : 0), i = song.step % 16, bar = (song.step / 16) | 0, verse = (bar / SONG.length) | 0, phrase = PHRASES[SONG[bar % SONG.length]], note = phrase[i], root = ROOTS[bar % ROOTS.length], flute = race ? bar % 8 > 3 : bar % 8 > 3 || verse % 2;
-    if (note !== _) string(made.strings[note], t, 0.2 * (i % 4 ? 0.8 : 1), 0.18);
-    if (note === _ && i % 4 === 2 && !race) string(made.strings[[0, 3, 1, 3][bar % 4]], t, 0.07, -0.35);
-    if (i % 8 === 0 || (race && i % 8 === 5)) string(made.bass[root], t, race ? 0.24 : 0.2, -0.1);
-    if (race && i % 2) string(made.strings[(root + i) % 5], t, 0.06, -0.4);
-    if (flute && note !== _ && (i % 4 === 0 || i === 6)) { let len = 1; while (i + len < 16 && phrase[i + len] === _) len++; tone(NOTES[note] * (note < 6 ? 2 : 1), { at: Math.max(0, t - ctx.currentTime), vol: 0.05, up: 0.07, len: beat * (len + 1.2), dest: bus.music, wet: 0.55, wobble: 0.006, pan: -0.15 }); }
-    if (race) { if ([0, 6, 8, 11].includes(i)) drum(t, true, i ? 0.17 : 0.24); if ([2, 3, 5, 10, 13, 14, 15].includes(i)) drum(t, false, i % 2 ? 0.04 : 0.075); } else if (verse && (i === 0 || i === 10)) drum(t, true, 0.07);
-    song.step++; song.next += beat;
-    if (!race && song.step % (16 * SONG.length) === 0) song.next += 14; // a pause for the town to be heard
+    const t = song.next, at = Math.max(0, t - ctx.currentTime), chord = CHORDS[song.step % CHORDS.length], span = race ? 6.4 : 9;
+    chord.forEach((k, i) => tone(NOTES[k], { at: at + i * 0.25, vol: 0.026, up: 2.4, len: span + 1.5, dest: bus.music, wet: 0.5, pan: (i - 1) * 0.4 }));
+    tone(BASS[[0, 4, 2, 3][song.step % 4]], { at, vol: 0.05, up: 1.6, len: span + 1, dest: bus.music });
+    for (let i = 0, n = 1 + ((Math.random() * 3) | 0); i < n; i++) string(made.strings[chord[(Math.random() * 3) | 0] + (Math.random() < 0.4 ? 5 : 0)], t + 1.2 + (i + Math.random() * 0.5) * (span / 4), 0.055, Math.random() * 0.8 - 0.4);
+    if (race) for (let k = 0; k < 8; k++) tone(BASS[[0, 4, 2, 3][song.step % 4]], { at: at + k * 0.8, vol: k % 2 ? 0.02 : 0.035, up: 0.02, len: 0.5, dest: bus.music }); // a slow heartbeat, no drums
+    song.step++; song.next += span;
   }
 }

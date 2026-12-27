@@ -229,7 +229,10 @@ export function cyclist({ bike: kind = 'trail', body = 'man', frame = '#d6281e',
       bike.position.y = -sag; bike.rotation.set(dip, 0, rock);
       front.position.y = R - 0.62 + dive; rear.position.y = R + shock;
       const t = trick ? Math.min(1, trick.t) : 0, show = trick ? Math.sin(Math.min(1, t) * Math.PI) ** 0.6 : 0, hands = trick?.kind === 'hands' ? show : 0, sup = trick?.kind === 'superman' ? show : 0;
-      flip.rotation.set(trick?.kind === 'flip' ? -ease(t) * Math.PI * 2 : 0, trick?.kind === 'spin' ? trick.dir * ease(t) * Math.PI * 2 : 0, 0);
+      flip.rotation.set(trick?.kind === 'flip' ? -ease(t) * Math.PI * 2 : trick?.kind === 'front' ? ease(t) * Math.PI * 2 : 0, trick?.kind === 'spin' ? trick.dir * ease(t) * Math.PI * 2 : trick?.kind === 'spin2' ? trick.dir * ease(t) * Math.PI * 4 : 0, 0);
+      const whip = trick?.kind === 'whip' ? show : 0;
+      bike.position.x = bike.position.z = 0;
+      if (whip) { const a = ease(t) * Math.PI * 2; bike.rotation.y = a; bike.position.x = -Math.sin(a) * 0.42; bike.position.z = 0.42 - Math.cos(a) * 0.42; fork.rotation.y -= a; } // the frame swings round under the rider, who keeps hold of the bars
       const fall = down ? Math.min(1, (1.5 - down) * 4) : 0;
       lean.rotation.z = roll + fall * 1.35;
       rider.rotation.set(fall * 1.1, 0, rock * -0.35);
@@ -250,7 +253,7 @@ export function cyclist({ bike: kind = 'trail', body = 'man', frame = '#d6281e',
         const a = crank + (l.s > 0 ? Math.PI : 0), fy = bb[1] + Math.cos(a) * 0.165, fz = bb[2] + Math.sin(a) * 0.165;
         l.pedal.position.set(l.s * 0.15, fy, fz);
         const out = kick && Math.sign(kick) === l.s ? Math.sin(Math.min(1, Math.abs(kick)) * Math.PI) : 0;
-        A.set(l.s * 0.1, py - 0.02, pz); B.set(l.s * (0.15 + out * 0.65), fy + 0.09 + sup * 0.75 + out * 0.4, fz - sup * 1.15);
+        A.set(l.s * 0.1, py - 0.02, pz); B.set(l.s * (0.15 + out * 0.65), fy + 0.09 + sup * 0.75 + whip * 0.3 + out * 0.4, fz - sup * 1.15);
         joint(A, B, 0.45, 0.46, knee);
         stretch(l.thigh, A, K); stretch(l.shin, K, B);
         l.shoe.position.copy(B).y -= 0.04;
@@ -339,7 +342,7 @@ export const props = {
   treebox: () => merge([...as(SKIN.slab, part(box(2.1, 0.75, 2.1), '#8c8a84', 0, 0.36, 0), part(box(2.3, 0.1, 2.3), '#6d6a64', 0, 0.76, 0)), ...as(SKIN.leaf, ...Array.from({ length: 10 }, (_, i) => part(new THREE.SphereGeometry(0.24, 7, 5), i % 2 ? '#4f7a3a' : '#668c44', Math.cos(i * 0.63) * 0.78, 0.92, Math.sin(i * 0.63) * 0.78)))]),
   /** A folding table under a big beach umbrella. */
   umbrella: (a = '#d23b34', b = '#f4f1e8') => merge([part(cyl(0.03, 2.3, 5), CHROME, 0, 1.15, 0), ...Array.from({ length: 8 }, (_, i) => part(new THREE.ConeGeometry(1.35, 0.55, 1, 1, true, (i * Math.PI) / 4, Math.PI / 4), i % 2 ? b : a, 0, 2.3, 0)), ...as(SKIN.wood, part(box(1.5, 0.06, 0.8), '#8d6a45', 0, 0.78, 0.2)), ...[-0.65, 0.65].flatMap((x) => [-0.1, 0.5].map((z) => part(cyl(0.025, 0.76, 4), '#5a4630', x, 0.38, z))), ...Array.from({ length: 12 }, (_, i) => part(box(0.16, 0.1, 0.13), ['#c9402f', '#2f62ad', '#dba92a', '#80549f', '#3c8a4a'][i % 5], -0.6 + (i % 6) * 0.24, 0.86, 0.05 + ((i / 6) | 0) * 0.28))]),
-  tank: () => part(turned([[0.55, 0], [0.56, 0.92], [0.24, 1.14], [0.2, 1.3], [0.001, 1.32]], 7), '#26282a'),
+  tank: () => part(turned([[0.55, 0], [0.56, 0.92], [0.24, 1.14], [0.2, 1.3], [0.001, 1.32]], 14), '#26282a'),
   darchog: () => merge([part(cyl(0.05, 6.5, 5), '#7a5a3c', 0, 3.25, 0), ...['#2f62ad', '#f5f3ea', '#c8352b', '#3c8a4a', '#edbd2d'].map((c, i) => part(box(0.02, 1.08, 0.5), c, 0, 5.8 - i * 1.1, 0.28))]),
   gondola: () => merge([...as(SKIN.paint, part(taper(1.9, 1.1, 3, 0.95, 0.1, 0.1), '#c2382b', 0, -2.9, 0)), part(taper(1.84, 0.9, 2.9, 0.92, 0.12, 0.12), GLASS, 0, -1.95, 0), part(box(1.7, 0.14, 2.7), '#f7f4ea', 0, -1.45, 0), part(box(0.12, 1.5, 0.12), BLACK, 0, -0.7, 0)]),
 };

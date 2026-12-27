@@ -2,7 +2,7 @@
 
 Race a mountain bike down the real stairways, lanes and streets of Gangtok, in the browser. Built with Three.js.
 
-In a race only the finish counts. The yellow line is the safe way down; stairways and dirt trails cut the corners it goes round. The map runs from Deorali in the south, through MG Marg, VIP Colony, Enchey and the forest road, to Ganesh Tok, Hanuman Tok and Tashi View Point.
+In a race only the finish counts. The yellow line is the safe way down; stairways, dirt trails and rooftops cut the corners it goes round. How you ride scores too. The map runs from Deorali in the south, through MG Marg, VIP Colony, Enchey and the forest road, to Ganesh Tok, Hanuman Tok and Tashi View Point.
 
 Play it: https://ocaton.github.io/rrrr/
 
@@ -18,7 +18,7 @@ npm run dev
 | Pedal, brake, steer | W, S, A and D, or arrow keys | Triggers and left stick |
 | Sprint (uses energy) | Shift | Right bumper |
 | Jump | Hold Space, then let go | A |
-| Trick in the air, kick on the ground | E | X |
+| Trick in the air, kick beside a rival, hold on the ground for a wheelie | E | X |
 | Bell | B | B |
 | Map, races and taxis | M | View |
 | Start the race you are standing at | Enter | Menu |
@@ -28,9 +28,31 @@ npm run dev
 | Sound on or off | N | |
 | Menu | Esc | |
 
-Any key can be changed under Menu, How to ride. Hold a direction while you press E: left or right spins, down is a backflip, up is a superman. Land too early and you come off. Phones get on-screen buttons. On the big map, drag to move, scroll to zoom, and tap to ride from anywhere.
+Any key can be changed under Menu, How to ride. Phones get on-screen buttons. On the big map, drag to move, scroll to zoom, and tap to ride from anywhere.
 
 The first time you ride, the game teaches one move at a time and skips any you have already worked out. To go through all of them, open the menu and choose How to ride, then Practise each move.
+
+## Tricks, chains and goals
+
+Hold these and press E in the air. Land before the trick is mostly done and you come off.
+
+| Trick | Hold |
+|---|---|
+| No-hander | Nothing |
+| Superman | Pedal |
+| 360 spin | Left or right |
+| Backflip | Brake |
+| Tailwhip | Sprint |
+| 720 spin | Sprint and left or right |
+| Front flip | Sprint and brake |
+
+Tricks, jumps, drops, wheelies, near misses, smashing things and riding very fast all score. Moves close together form a chain, and each one raises the multiplier. A big chain gives you a higher top speed and more power. Slow down and the chain is banked; crash and it is gone. There are 12 goals in the menu, and each race remembers your best style score. The rules are in `src/style.js`.
+
+## Rooftops
+
+Eighty lines run over the rooftops. Each starts at a plank with a yellow banner, follows painted arrows from roof to roof, and comes back down to a street. They are pink on the map.
+
+About 18,000 crates, drums, stalls, water tanks, signs and other things can be broken. They are listed in `src/smash.js`.
 
 ## Bikes
 
@@ -46,7 +68,7 @@ Rider and bike in the menu also sets the rider, jersey, skin and bike colours. T
 
 ## Sound and picture
 
-All sound and music is made in code as you play (`src/audio.js`); there are no recordings. The tune is original. Bike, town and music have their own volumes in Settings.
+All sound and music is made in code as you play (`src/audio.js`); there are no recordings. Music is a few slow chords and plucked notes, kept low. Bike, town and music have their own volumes in Settings.
 
 If your device struggles, the extra lighting effects go first, then the picture gets softer to keep the ride smooth. Both return once there is room. Settings can fix it at Best or Fast instead.
 
@@ -64,7 +86,7 @@ The streets, stairways, ropeway line, 160 shop and place names and about 2,000 b
 
 About four in ten people on the street wear dress modelled on Sikkim's communities: the Bhutia kho, with the striped pangden apron of married women; Nepali daura suruwal with waistcoat and topi, and pharia with a shawl; and Lepcha dumpra and dumdyam. Monks walk near the monasteries. Garments follow written descriptions, simplified, and the colours are chosen for the game.
 
-Building heights, colours and shopfronts are made up, and so are about 3,900 extra buildings, added where the map has no outlines yet. The look of MG Marg, Ganesh Tok and the town was modelled by eye from openly licensed photographs on [Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:Gangtok); none of the photographs are in the game. A few shop names on MG Marg were read off those photographs and are not at their exact doors. The remaining signs are everyday names made up to fill the gaps (`src/names.js`). Other landmarks are modelled from written descriptions. Do Drul Chorten and VIP Colony are not on the source map, so their positions are approximate. Paths are slightly wider than in life so they are fun to ride.
+Building heights, colours and shopfronts are made up, and so are about 3,900 extra buildings, added where the map has no outlines yet. The rooftop lines are invented too, and buildings on them may have fewer floors than they would have had. Please don't ride on real roofs. The look of MG Marg, Ganesh Tok and the town was modelled by eye from openly licensed photographs on [Wikimedia Commons](https://commons.wikimedia.org/wiki/Category:Gangtok); none of the photographs are in the game. A few shop names on MG Marg were read off those photographs and are not at their exact doors. The remaining signs are everyday names made up to fill the gaps (`src/names.js`). Other landmarks are modelled from written descriptions. Do Drul Chorten and VIP Colony are not on the source map, so their positions are approximate. Paths are slightly wider than in life so they are fun to ride.
 
 ## Sources for the landmark facts
 
@@ -95,7 +117,10 @@ The Legislative Assembly and Four Harmonious Friends cards are from general know
 ```bash
 pip install numpy scipy pillow shapely
 python tools/build_map.py
+node tools/find_roofs.mjs
 ```
+
+The second command finds the rooftop lines again and writes `src/roofs.json`. To leave out lines that don't ride well, give it their numbers, such as `node tools/find_roofs.mjs 3,17`.
 
 ## Data credits
 

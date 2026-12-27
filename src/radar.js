@@ -1,5 +1,6 @@
 // The radar in the corner and the full map you can open.
 import { FOOT, bounds, buildings, cable, flats, grid, parks, verts, ways } from './map.js';
+import { runs } from './roofs.js';
 import { LANDMARKS } from './landmarks.js';
 import { RACES } from './race.js';
 
@@ -24,6 +25,8 @@ sheet.width = (bounds.x1 - bounds.x0) * K; sheet.height = (bounds.z1 - bounds.z0
   for (const w of roads) draw(w, '#20261f', (w.k === 'service' ? 5 : 8) + 2.5);
   for (const w of roads) draw(w, w.k === 'pedestrian' ? '#e8b48c' : ['trunk', 'primary'].includes(w.k) ? '#f0ead6' : '#c4c6bd', w.k === 'service' ? 5 : 8);
   for (const w of ways) if (FOOT.has(w.k)) { draw(w, '#20261f', 4.5); draw(w, w.k === 'steps' ? '#8fd3ff' : w.k === 'trail' ? '#ff9f43' : '#d9c79a', 2.8, w.k === 'steps' ? [3, 4] : w.k === 'trail' ? [6, 5] : []); }
+  g.setLineDash([]);
+  for (const [c, l] of [['#20261f', 5.5], ['#ff7fbf', 3.2]]) for (const r of runs) { g.strokeStyle = c; g.lineWidth = l * K; g.beginPath(); for (const p of r.line) g.lineTo(X(p.x), Z(p.z)); g.stroke(); }
   g.setLineDash([12, 8]); g.strokeStyle = '#e2564a'; g.lineWidth = 2;
   for (const c of cable) { g.beginPath(); for (const p of c) g.lineTo(X(p[0]), Z(p[1])); g.stroke(); }
 }

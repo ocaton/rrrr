@@ -7,7 +7,7 @@ export const CONTROLS = {
   brake: ['Brake', 'Slow down before the bend, not in it', 'KeyS', ['ArrowDown'], 'Brake', 'the left trigger'],
   hop: ['Jump', 'Hold to crouch, let go to jump', 'Space', [], 'Jump', 'A'],
   sprint: ['Sprint', 'Faster pedalling, while the yellow bar lasts', 'ShiftLeft', ['ShiftRight'], 'Sprint', 'the right bumper'],
-  trick: ['Trick or kick', 'In the air, a trick. Beside a rival, a kick', 'KeyE', ['KeyF'], 'Trick', 'X'],
+  trick: ['Trick or kick', 'In the air, a trick. Beside a rival, a kick. Hold it on the ground for a wheelie', 'KeyE', ['KeyF'], 'Trick', 'X'],
   bell: ['Bell', 'People step aside sooner', 'KeyB', ['KeyH'], null, 'B'],
   reset: ['Reset', 'Puts you back on the path', 'KeyR', [], 'Reset', null],
   map: ['Map', 'Races and places to visit', 'KeyM', [], 'Map', 'View'],
@@ -15,6 +15,8 @@ export const CONTROLS = {
   time: ['Skip ahead', 'Moves the clock on three hours', 'KeyT', [], null, null],
   mute: ['Sound', 'On or off', 'KeyN', [], null, null],
 };
+/** Tricks, as the controls to hold and then press. */
+export const MOVES = [['No-hander', ['trick']], ['Superman', ['gas', 'trick']], ['360 spin', ['left', 'trick']], ['Backflip', ['brake', 'trick']], ['Tailwhip', ['sprint', 'trick']], ['720 spin', ['sprint', 'left', 'trick']], ['Front flip', ['sprint', 'brake', 'trick']]];
 const FIXED = new Set(['Escape', 'Enter', 'Tab', 'MetaLeft', 'MetaRight', 'ContextMenu']);
 /** The keys in use now: control → key code. */
 export const bound = Object.fromEntries(Object.entries(CONTROLS).map(([k, c]) => [k, c[2]]));

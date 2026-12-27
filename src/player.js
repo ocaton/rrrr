@@ -5,15 +5,19 @@ import { FOOT, bounds, nearestStreet, pushFromWalls, surface, trunks } from './m
 
 const { clamp, damp } = THREE.MathUtils, G = 14;
 /** How well a tyre holds on each kind of ground. Leaning, braking and landing all share this. */
-const HOLD = { trail: 0.7, path: 0.74, steps: 0.84, pedestrian: 0.88, living_street: 0.9, footway: 0.93, service: 0.96, residential: 0.97 };
+const HOLD = { plank: 0.95, roof: 0.92, trail: 0.7, path: 0.74, steps: 0.84, pedestrian: 0.88, living_street: 0.9, footway: 0.93, service: 0.96, residential: 0.97 };
 /** How bumpy it is: this shakes the suspension, not the steering. */
-const BUMPS = { trail: 0.85, path: 0.6, steps: 1, footway: 0.16, pedestrian: 0.14, service: 0.16 };
+const BUMPS = { plank: 0.3, roof: 0.06, trail: 0.85, path: 0.6, steps: 1, footway: 0.16, pedestrian: 0.14, service: 0.16 };
 /** Tricks run on a timer: land before one is mostly done and you come off. */
 export const TRICKS = {
-  hands: { name: 'No-hander', time: 0.5, gain: 0.16 },
-  spin: { name: '360 spin', time: 0.7, gain: 0.26 },
-  flip: { name: 'Backflip', time: 0.78, gain: 0.34 },
-  superman: { name: 'Superman', time: 0.62, gain: 0.24 },
+  hands: { name: 'No-hander', time: 0.5, gain: 0.16, points: 100 },
+  superman: { name: 'Superman', time: 0.62, gain: 0.24, points: 150 },
+  spin: { name: '360 spin', time: 0.7, gain: 0.26, points: 180 },
+  flip: { name: 'Backflip', time: 0.78, gain: 0.34, points: 250 },
+  // With sprint held: harder, longer, worth more
+  whip: { name: 'Tailwhip', time: 0.66, gain: 0.3, points: 220 },
+  front: { name: 'Front flip', time: 0.86, gain: 0.4, points: 320 },
+  spin2: { name: '720 spin', time: 1.02, gain: 0.5, points: 420 },
 };
 
 export class Player {
@@ -25,7 +29,7 @@ export class Player {
   place({ x, y, z, yaw }, speed = 0) {
     this.pos.set(x, y, z);
     this.vel.set(Math.sin(yaw) * speed, 0, Math.cos(yaw) * speed);
-    Object.assign(this, { yaw, airborne: false, airTime: 0, climb: 0, down: 0, trick: null, charge: 0, slope: 0, pitch: 0, steer: 0, tip: 0, tipping: 0, nose: 0, nosing: 0, load: 1, wasClimb: 0, fling: null, safe: { x, y, z, yaw } });
+    Object.assign(this, { yaw, airborne: false, airTime: 0, climb: 0, down: 0, trick: null, charge: 0, slope: 0, pitch: 0, steer: 0, tip: 0, tipping: 0, nose: 0, nosing: 0, load: 1, wasClimb: 0, fling: null, safe: { x, y, z, yaw }, wheelie: 0, holding: 0, tricksUp: 0, apex: y, flow: 0 });
   }
   /** Back to the last bit of street under the wheels, or the nearest one. */
   reset(speed = 0) {
@@ -46,9 +50,9 @@ export class Player {
     this.energy = Math.max(0, this.energy - 0.1);
   }
   /** E in the air does a trick, chosen by the direction held. */
-  startTrick({ gas, brake, steer }) {
+  startTrick({ gas, brake, steer, sprint }) {
     if (!this.airborne || this.trick || this.down) return false;
-    const kind = Math.abs(steer) > 0.4 ? 'spin' : brake ? 'flip' : gas ? 'superman' : 'hands';
+    const kind = sprint ? (Math.abs(steer) > 0.4 ? 'spin2' : brake ? 'front' : 'whip') : Math.abs(steer) > 0.4 ? 'spin' : brake ? 'flip' : gas ? 'superman' : 'hands';
     this.trick = { kind, t: 0, dir: Math.sign(steer) || 1, ...TRICKS[kind] };
     return true;
   }
@@ -66,10 +70,10 @@ export class Player {
         const g = surface(b.x, b.z, b.y + 0.4).h + 0.22;
         if (b.y < g) { b.y = g; if (b.vy < -2) b.vy *= -0.32; else b.vy = 0; const f = Math.exp(-5 * dt); b.vx *= f; b.vz *= f; b.spin *= Math.exp(-4.5 * dt); b.rolling *= Math.exp(-4 * dt); }
       }
-      input = { gas: 0, brake: 0, steer: 0, hop: false, sprint: false };
+      input = { gas: 0, brake: 0, steer: 0, hop: false, sprint: false, trick: false };
       if (this.down <= 0) { this.down = 0; this.reset(3); this.news.push({ up: true }); }
     }
-    if (this.held) { this.vel.set(0, 0, 0); input = { ...input, gas: 0, brake: 0, steer: 0, hop: false, sprint: false }; }
+    if (this.held) { this.vel.set(0, 0, 0); input = { ...input, gas: 0, brake: 0, steer: 0, hop: false, sprint: false, trick: false }; }
     // Hold to crouch, let go to jump
     if (input.hop && !this.airborne) this.charge = Math.min(1, this.charge + dt / 0.35);
     else if (this.charge && !this.airborne && !this.down) {
@@ -78,11 +82,14 @@ export class Player {
       this.charge = 0;
       this.news.push({ hop: true });
     } else this.charge = 0;
+    // Hold the trick key on the ground for a wheelie, as long as the energy lasts
+    this.holding = input.trick && !this.airborne && !input.brake && !this.charge && this.speed > 2.5 && this.energy > 0.01 ? this.holding + dt : 0;
+    if (this.holding > 0.22) { this.wheelie += dt; this.energy = Math.max(0, this.energy - 0.13 * dt); if (!input.gas) input = { ...input, gas: 0.5 }; } else { if (this.wheelie > 0.5 && !this.down) this.news.push({ wheelie: this.wheelie }); this.wheelie = 0; }
     this.sprinting = !!input.sprint && !!input.gas && this.energy > 0.01 && !this.airborne;
     this.energy = clamp(this.energy + (this.sprinting ? -0.2 : 0.035 * this.ride.refill) * dt, 0, 1);
     if (this.trick) {
       this.trick.t += (dt * this.ride.flick) / this.trick.time;
-      if (this.trick.t >= 1) { this.energy = Math.min(1, this.energy + this.trick.gain); this.news.push({ trick: this.trick.name, kind: this.trick.kind }); this.trick = null; }
+      if (this.trick.t >= 1) { this.energy = Math.min(1, this.energy + this.trick.gain); this.news.push({ trick: this.trick.name, kind: this.trick.kind, points: this.trick.points, nth: ++this.tricksUp }); this.trick = null; }
     }
     const n = Math.ceil(dt / (1 / 120));
     for (let i = 0; i < n; i++) this.step(dt / n, input);
@@ -101,14 +108,14 @@ export class Player {
     // Grip depends on the ground and on how hard the tyres are pressed into it: light over a crest, heavy in a dip
     const hold = (road.way ? HOLD[road.way.k] ?? 1 : 0.66) ** s.loose * clamp(this.load, 0.35, 1.25), skid = brake && Math.abs(steer) > 0.3 && f > 4.5;
     if (!this.airborne) {
-      const top = (this.sprinting ? s.sprint : s.pedal) * rough;
-      if (gas) f += s.power * (this.sprinting ? 1.35 : 1) * gas * dt * Math.max(0, 1 - f / top) * (f < 0 ? 2 : 1);
+      const top = (this.sprinting ? s.sprint : s.pedal) * rough * (1 + 0.2 * this.flow);
+      if (gas) f += s.power * (1 + 0.25 * this.flow) * (this.sprinting ? 1.35 : 1) * gas * dt * Math.max(0, 1 - f / top) * (f < 0 ? 2 : 1);
       if (brake) f -= (f > 0.3 ? (skid ? 5 : 12.5 * Math.min(1, hold + 0.08)) : 4 * Math.max(0, 1 + f / 2.5)) * brake * dt;
       const a = Math.atan(clamp(this.slope, -1, 1));
       let pull = 9.4 * Math.sin(a);
       if (pull > 0 && gas) pull = Math.min(pull * 0.7, 2.6); // everyone rides up these hills, so help a little
       f -= pull * dt;
-      f -= f * Math.abs(f) * s.drag * (rough < 1 ? 3.5 : 1) * dt + Math.sign(f) * Math.min(Math.abs(f), (rough < 1 ? 1.4 : 0.3) * dt);
+      f -= f * Math.abs(f) * s.drag * (1 - 0.18 * this.flow) * (rough < 1 ? 3.5 : 1) * dt + Math.sign(f) * Math.min(Math.abs(f), (rough < 1 ? 1.4 : 0.3) * dt);
       if (!gas && Math.abs(f) < 0.8 && (Math.abs(this.slope) < 0.07 || brake)) f *= 1 - 8 * dt;
       if (this.down) f *= 1 - 2.2 * dt;
       // You steer by leaning. The bike takes a moment to tip in and swings through a little when you flick it back,
@@ -130,8 +137,8 @@ export class Player {
       this.slide = Math.abs(s2);
     } else this.slide = 0;
 
-    // Paths and stairs are narrow, so they hold your line the way a handrail would. Hop to leave them.
-    if (!this.airborne && !this.down && road.line && FOOT.has(road.way.k)) {
+    // Paths, stairs and high planks are narrow, so they hold your line the way a handrail would. Hop to leave them.
+    if (!this.airborne && !this.down && road.line && (FOOT.has(road.way.k) || road.line.high)) {
       const l = road.line, along = Math.sign(v.x * l.ux + v.z * l.uz) || 1, off = Math.atan2(l.ux * along, l.uz * along) - this.yaw, e = Math.atan2(Math.sin(off), Math.cos(off));
       if (f > 2.5 && Math.abs(e) < 0.9) this.yaw += e * 2.6 * (1 - Math.abs(steer) * 0.55) * dt;
       const nx = l.uz, nz = -l.ux, lat = (p.x - l.cx) * nx + (p.z - l.cz) * nz, out = Math.sign(lat), going = (v.x * nx + v.z * nz) * out;
@@ -178,7 +185,8 @@ export class Player {
     // Up and down
     const h = surface(p.x, p.z, p.y).h;
     if (this.airborne) {
-      v.y -= G * dt; p.y += v.y * dt; this.airTime += dt;
+      if (this.airTime === 0) { this.apex = p.y; this.tricksUp = 0; }
+      v.y -= G * dt; p.y += v.y * dt; this.airTime += dt; this.apex = Math.max(this.apex, p.y);
       if (p.y <= h && (v.y < 0 || p.y < h - 0.35)) {
         this.landed = Math.max(this.landed, -v.y);
         this.airborne = false; p.y = h;
@@ -195,8 +203,8 @@ export class Player {
         else if (this.landed > s.fallCrash) this.crash('fall');
         else if (off > 1.05 && this.landed > 6) this.crash('nose');
         else {
-          if (t) { this.energy = Math.min(1, this.energy + t.gain); this.news.push({ trick: t.name, kind: t.kind }); }
-          if (this.airTime > 0.45) this.news.push({ air: this.airTime, smooth: this.smooth });
+          if (t) { this.energy = Math.min(1, this.energy + t.gain); this.news.push({ trick: t.name, kind: t.kind, points: t.points, nth: ++this.tricksUp }); }
+          if (this.airTime > 0.45) this.news.push({ air: this.airTime, smooth: this.smooth, fell: this.apex - p.y });
           this.smooth = false;
         }
         this.trick = null;
@@ -215,7 +223,7 @@ export class Player {
     const sp = this.speed, f = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw), bump = this.airborne || this.down ? 0 : (BUMPS[this.way?.k] ?? (this.way ? 0.05 : 0.7)) * clamp(sp / 9, 0, 1.2) * this.ride.soft;
     const n = Math.max(1, Math.ceil(dt / 0.008)), h = dt / n;
     const slowing = brake && f > 1 && !this.airborne ? 1 : 0, heave = clamp((this.load - 1) * 9, -8, 8);
-    const lift = this.airborne || this.down ? 0 : slowing && f > 5 ? 0.09 + clamp(-this.slope, 0, 0.5) * 0.3 : gas && this.sprinting && f < 7 ? -0.15 : 0; // hard on the brakes the back wheel lifts; a hard start lifts the front
+    const lift = this.airborne || this.down ? 0 : this.wheelie ? -0.62 : slowing && f > 5 ? 0.09 + clamp(-this.slope, 0, 0.5) * 0.3 : gas && this.sprinting && f < 7 ? -0.15 : 0; // hard on the brakes the back wheel lifts; a hard start lifts the front
     for (let i = 0; i < n; i++) {
       const t = this.time + i * h, shake = bump * 22;
       this.forking += (-420 * this.fork - 21 * this.forking + slowing * 17 + heave + shake * Math.sin(t * 47 + 1.3 * Math.sin(t * 13)) - (this.airborne ? 12 : 0)) * h; this.fork = clamp(this.fork + this.forking * h, -0.05, 0.13);

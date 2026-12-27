@@ -1,7 +1,9 @@
 // Turns the map into meshes: ground, streets, houses, signs, trees and street furniture.
 import * as THREE from 'three';
-import { FLOOR, FOOT, RAMP, Squares, addBox, addSolid, buildings, buildingsAt, cable, dice, eachStreet, flats, grid, ground, insideBuilding, nearestWall, parks, places, ramps, surface, trunks, verts, ways } from './map.js';
+import { FLOOR, FOOT, RAMP, Squares, addBox, addSolid, buildings, buildingsAt, cable, dice, eachStreet, flats, grid, ground, insideBuilding, nearestWall, parks, places, ramps, surface, trunks, verts, ways, planks } from './map.js';
 import { paintwork, part, props, traffic as CARS } from './models.js';
+import { onPlank, runs } from './roofs.js';
+import { Loose, setOut } from './smash.js';
 import { EVERYDAY, SEEN_IN_PHOTOS, UPRIGHT } from './names.js';
 import { SKIN, SWAP, dress } from './skins.js';
 import { distantMat, distantTree, grassMat, leafyTree, pineTree, treeMat, tuft } from './plants.js';
@@ -286,12 +288,14 @@ const STYLE = { 'Lal Bazaar': { wall: '#d2553f', roof: '#2f7f57' }, 'Sikkim Legi
 /** Walls with a shop in them, waiting for a name over the door. */
 const fronts = [];
 
+/** Water tanks on the roofs, set down with the other breakable things. */
+const tanks = [];
 function buildHouses(group) {
   const wallMat = lambert({ map: facade(false), emissiveMap: facade(true), emissive: '#ffffff', emissiveIntensity: 0 });
   const shopMat = lambert({ map: shopfront(false), emissiveMap: shopfront(true), emissive: '#ffffff', emissiveIntensity: 0 });
   for (const m of [wallMat, shopMat]) for (const t of [m.map, m.emissiveMap]) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   const plainMat = lambert({ side: THREE.DoubleSide });
-  const chunks = new Map(), tanks = [], flags = [], concrete = col('#d8d2c4');
+  const chunks = new Map(), flags = [], concrete = col('#d8d2c4');
 
   for (const b of buildings) {
     if (b.terrace || b.hand) continue;
@@ -301,7 +305,7 @@ function buildHouses(group) {
     const look = STYLE[b.n], green = b.mall && rnd() < 0.86;
     const paint = col(b.holy ? '#f7f1e2' : look?.wall ?? (green ? pick(GREENS) : pick(WALLS))).offsetHSL(0, 0, (rnd() - 0.5) * 0.04), white = col('#ffffff');
     const buried = Math.ceil((b.hi - b.lo) / FLOOR + 0.05), low = b.hi - buried * FLOOR, du = (rnd() * 4) | 0, dv = (rnd() * 4) | 0;
-    const gable = n === 4 && b.area < 260 && !b.holy && !b.mall && rnd() < 0.5, rim = gable || b.holy || look ? 0 : 0.85, shed = !rim ? false : n === 4 && b.area < 420 && rnd() < (b.mall ? 0.6 : 0.34);
+    const gable = b.roof === 'gable', shed = b.roof === 'shed', rim = gable || b.holy || look ? 0 : b.run ? 0.14 : 0.4; // low enough to ride over
     const pt = (i, y) => [p[(i % n) * 2], y, p[(i % n) * 2 + 1]];
     for (let i = 0; i < n; i++) {
       const len = Math.hypot(p[((i + 1) % n) * 2] - p[i * 2], p[((i + 1) % n) * 2 + 1] - p[i * 2 + 1]), bays = Math.max(1, Math.round(len / 3));
@@ -347,7 +351,7 @@ function buildHouses(group) {
       // Tin roof: ridge along the longer side, with eaves
       const L = (i) => Math.hypot(p[((i + 1) % 4) * 2] - p[i * 2], p[((i + 1) % 4) * 2 + 1] - p[i * 2 + 1]), s = L(0) >= L(1) ? 0 : 1;
       const out = (i) => { const q = pt(i, b.top - 0.15), d = Math.hypot(q[0] - b.cx, q[2] - b.cz) || 1; return [q[0] + ((q[0] - b.cx) / d) * 0.8, q[1], q[2] + ((q[2] - b.cz) / d) * 0.8]; };
-      const c = [0, 1, 2, 3].map((k) => out(s + k)), rise = Math.min(L(s + 1 > 3 ? 0 : s + 1) * 0.32, 3), tin = col(pick(TIN));
+      const c = [0, 1, 2, 3].map((k) => out(s + k)), rise = b.ridge.rise, tin = col(pick(TIN));
       const mid = (a, q) => [(a[0] + q[0]) / 2, b.top + rise, (a[2] + q[2]) / 2], r0 = mid(c[0], c[3]), r1 = mid(c[1], c[2]);
       plain.skin = SKIN.tin;
       plain.quad(c[0], c[1], r1, r0, tin); plain.quad(c[2], c[3], r0, r1, tin.clone().offsetHSL(0, 0, -0.03));
@@ -368,7 +372,7 @@ function buildHouses(group) {
         const ring = (k, y) => pts.map((q) => [b.cx + (q.x - b.cx) * k, y, b.cz + (q.y - b.cz) * k]), lo = ring(1.08, b.top + 2.25), hi = ring(0.3, b.top + 3.5), tin = col(pick(TIN)), post = col('#8f8b82');
         plain.skin = SKIN.tin; lo.forEach((q, i) => plain.quad(q, lo[(i + 1) % n], hi[(i + 1) % n], hi[i], tin)); plain.quad(hi[0], hi[1], hi[2], hi[3], tin);
         plain.skin = SKIN.concrete; ring(0.96, 0).forEach((q) => plain.quad([q[0] - 0.12, b.top, q[2]], [q[0] + 0.12, b.top, q[2] + 0.1], [q[0] + 0.12, b.top + 2.4, q[2] + 0.1], [q[0] - 0.12, b.top + 2.4, q[2]], post));
-      } else if (b.area > 45) {
+      } else if (b.area > 45 && !b.run) {
         if (insideBuilding(b, b.cx + 1.5, b.cz)) tanks.push([b.cx + 1.5, b.top, b.cz, rnd() * 6]);
         if (rnd() < 0.4 && insideBuilding(b, b.cx, b.cz + 2)) tanks.push([b.cx, b.top, b.cz + 2, 0]);
         if (rnd() < 0.16 && insideBuilding(b, b.cx - 1.5, b.cz)) flags.push([b.cx - 1.5, b.top, b.cz, rnd() * 6]);
@@ -380,9 +384,6 @@ function buildHouses(group) {
     group.add(walls.mesh(wallMat), plain.mesh(plainMat));
     if (shops.p.length) group.add(shops.mesh(shopMat));
   }
-  const tank = props.tank(), roofs = new Map();
-  for (const t of tanks) { const k = `${Math.floor(t[0] / 300)},${Math.floor(t[2] / 300)}`; if (!roofs.has(k)) roofs.set(k, []); roofs.get(k).push(t); }
-  for (const [k, l] of roofs) nearby(group, scatter(tank, l, { shadow: false }), k.split(',').map((v) => (+v + 0.5) * 300), touch ? 420 : 750);
   group.add(scatter(props.darchog(), flags));
   return [wallMat, shopMat];
 }
@@ -587,7 +588,7 @@ function buildTrees(group) {
       if (rnd() > chance) continue;
       const x = cx + (rnd() - 0.5) * C, z = cz + (rnd() - 0.5) * C;
       if (x < 215 && x > -20 && z < -4672 && z > -4880) continue; // kept open for the view from Tashi View Point
-      let ok = !flats.some((f) => insideBuilding(f, x, z));
+      let ok = !onPlank(x, z, 2) && !flats.some((f) => insideBuilding(f, x, z));
       if (ok) eachStreet(x, z, 1.1, () => (ok = false));
       if (ok) for (const b of buildingsAt(x, z)) if (insideBuilding(b, x, z) || nearestWall(b, x, z)[0] < 1.9) { ok = false; break; }
       if (!ok) continue;
@@ -631,61 +632,9 @@ function buildGrass(group) {
 }
 
 // ---------- Things you can knock over ----------
-class Loose {
-  constructor(group) { this.group = group; this.squares = new Squares(6); this.flying = []; }
-  add(geo, list, radius, weight, colors) {
-    const tiles = new Map();
-    list.forEach((p, i) => { const k = `${Math.floor(p[0] / 300)},${Math.floor(p[2] / 300)}`; if (!tiles.has(k)) tiles.set(k, []); tiles.get(k).push([...p, i]); });
-    for (const [k, l] of tiles) {
-      const mesh = scatter(geo, l, { colors: colors && ((i) => colors(l[i][4])) });
-      mesh.boundingSphere.radius += 25;
-      nearby(this.group, mesh, k.split(',').map((v) => (+v + 0.5) * 300), touch ? 480 : 900);
-      l.forEach(([x, y, z, r], i) => this.squares.add({ mesh, i, x, y, z, r, radius, weight, gone: false }, x, z));
-    }
-  }
-  /** Launch anything touching the vehicle. Returns the total weight hit. */
-  hit(x, y, z, r, vx, vz) {
-    let weight = 0;
-    for (const o of this.squares.near(x, z, r + 1.5)) {
-      if (o.gone || Math.abs(o.y - y) > 1.8 || Math.hypot(o.x - x, o.z - z) > r + o.radius) continue;
-      const sp = Math.hypot(vx, vz);
-      if (sp < 1.5) continue;
-      o.gone = true;
-      o.t = 0;
-      o.p = new THREE.Vector3(o.x, o.y, o.z);
-      o.vel = new THREE.Vector3(vx * 0.85 + (o.x - x) * 1.5, 2.5 + sp * 0.2, vz * 0.85 + (o.z - z) * 1.5);
-      o.axis = new THREE.Vector3(vz, 0.4, -vx).normalize();
-      o.turn = 3 + sp * 0.4;
-      this.flying.push(o);
-      weight += o.weight;
-    }
-    return weight;
-  }
-  update(dt, px, pz) {
-    this.flying = this.flying.filter((o) => {
-      o.t += dt;
-      if (o.t < 6) {
-        o.vel.y -= 16 * dt;
-        o.p.addScaledVector(o.vel, dt);
-        const g = ground(o.p.x, o.p.z) + 0.3;
-        if (o.p.y < g) { o.p.y = g; o.vel.multiplyScalar(0.55); o.vel.y = Math.abs(o.vel.y) * 0.5; o.turn *= 0.6; }
-        Q.setFromAxisAngle(o.axis, o.t * o.turn);
-        o.mesh.setMatrixAt(o.i, M.compose(o.p, Q, S.setScalar(1)));
-        o.mesh.instanceMatrix.needsUpdate = true;
-      } else if (Math.hypot(o.x - px, o.z - pz) > 90) { // Tidied up once you're out of sight
-        o.gone = false;
-        o.mesh.setMatrixAt(o.i, M.compose(V.set(o.x, o.y, o.z), Q.setFromAxisAngle(UP, o.r), S.setScalar(1)));
-        o.mesh.instanceMatrix.needsUpdate = true;
-        return false;
-      }
-      return true;
-    });
-  }
-}
-
 function buildFurniture(group) {
-  const loose = new Loose(group), rails = [], lamps = [], pools = [], lanterns = [], boxes = [], planters = [], benches = [], stalls = [], awnings = [[], [], [], []];
-  const free = (x, z, r) => !buildingsAt(x, z).some((b) => insideBuilding(b, x, z) || nearestWall(b, x, z)[0] < r);
+  const loose = new Loose(group, scatter, nearby), rails = [], lamps = [], pools = [], lanterns = [], boxes = [], planters = [], benches = [], stalls = [], awnings = [[], [], [], []];
+  const free = (x, z, r) => !onPlank(x, z, 0.6) && !buildingsAt(x, z).some((b) => insideBuilding(b, x, z) || nearestWall(b, x, z)[0] < r);
   for (const w of ways) {
     if (FOOT.has(w.k)) continue;
     const mall = w.n === 'Mahatma Gandhi Marg', lit = w.k !== 'service' && w.k !== 'residential';
@@ -748,11 +697,12 @@ function buildFurniture(group) {
     }
   }
   const stripe = [col('#f2bd1d'), col('#26272a')];
-  loose.add(props.parapet(), rails, 0.55, 0.12, (i) => stripe[i % 2]);
-  loose.add(props.planter(), planters, 0.6, 0.3);
-  loose.add(props.bench(), benches, 0.6, 0.12);
-  loose.add(props.stall(), stalls, 0.9, 0.2);
-  ['#d9482f', '#2f7f57', '#e0a526', '#2f62ad'].forEach((c, i) => loose.add(props.stall(c, i), awnings[i], 0.95, 0.2));
+  loose.add('parapet', rails, { colors: (i) => stripe[i % 2] });
+  loose.add('planter', planters);
+  loose.add('bench', benches);
+  loose.add('stall0', stalls);
+  loose.add('tank', tanks, { reach: touch ? 420 : 750, shadow: false });
+  awnings.forEach((l, i) => loose.add(`stall${i}`, l));
   group.add(scatter(props.pole(), lamps));
   if (lanterns.length) group.add(scatter(props.lantern(), lanterns), scatter(props.treebox(), boxes), scatter(leafyTree(18), boxes.map(([x, y, z, r]) => [x, y - 0.6, z, r]), { mat: treeMat, scale: (i) => 0.62 + (i % 3) * 0.08 }));
 
@@ -763,6 +713,7 @@ function buildFurniture(group) {
   const glow = glowMaterial('#ffb866');
   group.add(scatter(new THREE.PlaneGeometry(13, 13).rotateX(-Math.PI / 2), pools.map((p) => [...p, 0]), { mat: glow, shadow: false }));
   parkCars(group, free);
+  setOut(loose, free, builtUp);
   return { loose, bulbs, glow };
 }
 
@@ -784,7 +735,7 @@ function parkCars(group, free) {
         const t = s / len, dx = (b[0] - a[0]) / len, dz = (b[1] - a[1]) / len, off = ((a[3] + (b[3] - a[3]) * t) / 2 + 0.95) * side, x = a[0] + dx * s + dz * off, z = a[1] + dz * s - dx * off, y = a[2] + (b[2] - a[2]) * t;
         if (builtUp(x, z) < 0.12 && rnd() < 0.8) continue;
         const flatEnough = [-1.8, 0, 1.8].every((u) => [-0.8, 0.8].every((v) => { const g = ground(x + dx * u + dz * v, z + dz * u - dx * v) - y; return g < 0.35 && g > -1.1; }));
-        let on = 0; eachStreet(x, z, 0.75, (o) => { if (o !== w) on++; });
+        let on = 0; for (const u of [-1.7, 0, 1.7]) eachStreet(x + dx * u, z + dz * u, 0.6, () => on++); // clear of every street, and of this one where it bends
         if (!flatEnough || on || ![-1.7, 0, 1.7].every((u) => free(x + dx * u, z + dz * u, 1.05))) continue;
         const kind = pick(kinds), key = `${Math.floor(x / 260)},${Math.floor(z / 260)},${kind}`, yaw = Math.atan2(dx * side, dz * side), hl = CARS[kind].r + 0.05, hw = kind === 'bike' ? 0.35 : kind === 'jeep' ? 0.9 : 0.8;
         if (!sets.has(key)) sets.set(key, []);
@@ -880,6 +831,40 @@ function buildRamps(group) {
   }
   group.add(s.mesh(lambert({ side: THREE.DoubleSide })));
 }
+/** Planks up to the rooftops and across them, with a banner at the foot of each line and arrows along the way. */
+function buildRuns(group) {
+  const soups = new Soups(260, SKIN.wood), paint = new Soups(260, 0), gates = [], wood = ['#c39a5f', '#b58a4e', '#a97f47', '#bd9256'].map(col), dark = col('#6d4f2a'), yellow = col('#f6c21c'), pole = col('#b8964a');
+  for (const k of planks) {
+    const s = soups.at(k.x, k.z), W = k.w / 2, at = (u, v, up = 0) => [k.x + k.ux * u + k.uz * v, k.y + ((k.y1 - k.y) * u) / k.len + up, k.z + k.uz * u - k.ux * v], n = Math.max(2, Math.round(k.len / 0.55)), lip = 0.02;
+    for (let i = 0; i < n; i++) { // boards, each a little different
+      const a = (i / n) * k.len, b = ((i + 0.93) / n) * k.len, c = k.kind === 'kick' && i === n - 1 ? yellow : wood[(i * 7 + (k.x | 0)) & 3];
+      s.quad(at(a, W, lip), at(a, -W, lip), at(b, -W, lip), at(b, W, lip), c);
+    }
+    for (const v of [W, -W]) { s.quad(at(0, v, -0.16), at(k.len, v, -0.16), at(k.len, v, lip), at(0, v, lip), dark); s.quad(at(0, v * 0.99, lip), at(k.len, v * 0.99, lip), at(k.len, v * 0.93, lip + 0.012), at(0, v * 0.93, lip + 0.012), yellow); }
+    s.quad(at(0, W, -0.16), at(0, -W, -0.16), at(k.len, -W, -0.16), at(k.len, W, -0.16), dark);
+    if (k.kind === 'kick') { s.quad(at(k.len, W, -0.73), at(k.len, -W, -0.73), at(k.len, -W, lip), at(k.len, W, lip), dark); for (const v of [W, -W]) s.tri(at(0, v), [at(k.len, v)[0], k.y, at(k.len, v)[2]], at(k.len, v), dark); }
+    else for (let u = 2.5; u < k.len - 1; u += 3.4) for (const v of [W * 0.85, -W * 0.85]) { // bamboo legs, kept off the roads
+      const p = at(u, v, -0.1), g = ground(p[0], p[2]); let road = p[1] - g < 0.5 || p[1] - g > 11 || buildingsAt(p[0], p[2]).some((b) => insideBuilding(b, p[0], p[2]));
+      if (!road) eachStreet(p[0], p[2], 0.3, () => (road = true));
+      if (!road) for (const [ax, az] of [[0.05, 0], [0, 0.05]]) s.quad([p[0] - ax, g - 0.2, p[2] - az], [p[0] + ax, g - 0.2, p[2] + az], [p[0] + ax, p[1], p[2] + az], [p[0] - ax, p[1], p[2] - az], pole);
+    }
+    if (k.kind === 'on') {
+      const u = Math.min(2.6, k.len * 0.5), W2 = W + 0.22;
+      for (const v of [W2, -W2]) { const p = at(u, v); for (const [ax, az] of [[0.045, 0], [0, 0.045]]) s.quad([p[0] - ax, p[1] - 1.6, p[2] - az], [p[0] + ax, p[1] - 1.6, p[2] + az], [p[0] + ax, p[1] + 3.5, p[2] + az], [p[0] - ax, p[1] + 3.5, p[2] - az], pole); }
+      const m = at(u, 0, 3.05); gates.push([m[0], m[1], m[2], Math.atan2(k.ux, k.uz)]);
+    }
+  }
+  for (const r of runs) for (let i = 1; i < r.line.length - 1; i += 3) { // an arrow on every roof
+    const a = r.line[i], b = r.line[i + 1], yaw = Math.atan2(b.x - a.x, b.z - a.z), q = Math.sin(yaw), c = Math.cos(yaw), s = paint.at(a.x, a.z), at = (f, v) => [a.x + q * f + c * v, a.y + 0.075, a.z + c * f - q * v];
+    for (const o of [-0.9, 0.3]) for (const v of [1, -1]) s.quad(at(o + 0.9, 0), at(o, v * 0.95), at(o - 0.45, v * 0.95), at(o + 0.45, 0), yellow);
+  }
+  const mat = lambert({ side: THREE.DoubleSide });
+  soups.add(group, mat, true, touch ? 420 : 900); paint.add(group, mat, false, touch ? 300 : 600);
+  const map = canvas(512, 112, (g) => { g.fillStyle = '#f6c21c'; g.fillRect(0, 0, 512, 112); g.strokeStyle = '#1a1a18'; g.lineWidth = 7; g.strokeRect(9, 9, 494, 94); g.fillStyle = '#1a1a18'; g.font = '850 62px "Overpass Variable", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('Rooftops', 256, 62); });
+  const face = new THREE.PlaneGeometry(2.7, 0.6), banner = new THREE.MeshLambertMaterial({ map, emissive: '#f6c21c', emissiveIntensity: 0.16 });
+  // Read it from either side
+  for (const turn of [Math.PI, 0]) group.add(scatter(face, gates.map(([x, y, z, a]) => [x + Math.sin(a + turn) * 0.02, y, z + Math.cos(a + turn) * 0.02, a + turn]), { mat: banner }));
+}
 function buildMist(group) {
   const map = canvas(256, 128, (g) => {
     for (let i = 0; i < 16; i++) {
@@ -918,6 +903,7 @@ export async function buildTown(scene, stage) {
   const gondolas = buildRopeway(group);
   buildRails(group);
   buildRamps(group);
+  buildRuns(group);
   const drift = buildMist(scene);
   // Nothing in here moves, so there is no need to go through all of it every frame
   group.updateMatrixWorld(true);

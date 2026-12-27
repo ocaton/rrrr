@@ -15,6 +15,9 @@ const LESSONS = [
   { id: 'land', say: 'Jump on the way down. Land with both wheels matching the slope to keep your speed', key: 'hop', when: ({ p }) => p.speed > 5 && steep(p), event: 'smooth' },
   { id: 'bell', say: 'Ring {bell} and people step aside sooner', key: 'bell', touch: false, when: ({ p, people }) => p.speed > 3 && people(), event: 'bell' },
   { id: 'trick', say: 'Hold {hop} for a full jump, then press {trick} in the air for a trick', key: 'trick', when: ({ p }) => p.speed > (practising ? 4 : 6) && steep(p), event: 'trick' },
+  { id: 'wheelie', say: 'On the ground, hold {trick} for a wheelie. It uses the yellow bar', key: 'trick', when: ({ p }) => p.speed > 4 && p.energy > (practising ? 0.1 : 0.4) && (practising || !steep(p)), doing: ({ p }) => p.wheelie > 0, need: 0.5 },
+  { id: 'chain', say: 'Moves close together make a chain. Stay fast to hold it, and a big one makes you faster', out: true, when: ({ chain }) => chain, event: 'bank' },
+  { id: 'roof', say: 'Planks with a yellow banner lead over the rooftops', out: true, when: ({ roof }) => roof, event: 'roof' },
   { id: 'map', say: 'Open {map} for races and places to visit', key: 'map', when: () => true, event: 'map' },
 ];
 export const BASICS = ['pedal', 'lean', 'brake', 'hop', 'sprint'];
@@ -42,7 +45,7 @@ export class Coach {
     this.el.classList.remove('good'); this.el.classList.add('on');
     this.light(this.touch ? key : null);
   }
-  get taught() { return LESSONS.filter((l) => !(this.touch && !this.pad && l.touch === false) && !(practising && l.id === 'bell')); }
+  get taught() { return LESSONS.filter((l) => !(this.touch && !this.pad && l.touch === false) && !(practising && (l.id === 'bell' || l.out))); }
   /** On a phone, ring the button being talked about. */
   light(key) {
     for (const b of document.querySelectorAll('.teach')) b.classList.remove('teach');

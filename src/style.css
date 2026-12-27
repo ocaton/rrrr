@@ -30,7 +30,7 @@ h1 { font-size: clamp(2.6rem, 9vw, 4.3rem); font-weight: 850; line-height: 0.92;
 /* Screens inside the sign: rider and bike, how to ride, settings */
 .board { display: flex; max-height: calc(100dvh - 5.5rem); transition: none; }
 .board > section { flex: 1; min-width: 0; min-height: 0; }
-#garage, #howto, #settings { overflow: auto; overscroll-behavior: contain; margin: -0.5rem -0.7rem; padding: 0.5rem 0.7rem; scrollbar-color: var(--tar) transparent; scrollbar-width: thin; }
+#garage, #howto, #goals, #settings { overflow: auto; overscroll-behavior: contain; margin: -0.5rem -0.7rem; padding: 0.5rem 0.7rem; scrollbar-color: var(--tar) transparent; scrollbar-width: thin; }
 .board header { position: sticky; top: -0.5rem; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: -0.5rem -0.7rem 0; padding: 0.5rem 0.7rem 0.6rem; background: var(--sign); }
 .board h2 { font-size: clamp(1.6rem, 5vw, 2.2rem); font-weight: 850; line-height: 1; letter-spacing: -0.03em; }
 .board h3 { margin: 1.15rem 0 0.5rem; font-size: 1.05rem; font-weight: 800; }
@@ -38,7 +38,7 @@ h1 { font-size: clamp(2.6rem, 9vw, 4.3rem); font-weight: 850; line-height: 0.92;
 .board button:focus-visible, .board input:focus-visible { outline-color: var(--tar); }
 .back { min-height: 44px; padding: 0.2rem 1.2rem 0; border: 0; border-radius: 8px; background: var(--tar); color: #fff; font-weight: 700; }
 .choose button.line, #resetkeys { background: transparent; color: var(--tar); box-shadow: inset 0 0 0 3px var(--tar); }
-.choose button.line { flex: 1 1 auto; padding-inline: 0.8rem; min-height: 50px; font-size: 1rem; }
+.choose button.line { flex: 1 1 40%; padding-inline: 0.8rem; min-height: 50px; font-size: 1rem; }
 .choose button.line:hover, #resetkeys:hover { background: rgb(26 26 24 / 0.12); }
 #resetkeys { min-height: 44px; margin-top: 0.8rem; padding: 0.2rem 1rem 0; border: 0; border-radius: 8px; font-weight: 700; }
 .chips { display: flex; flex-wrap: wrap; gap: 0.45rem; }
@@ -57,8 +57,16 @@ h1 { font-size: clamp(2.6rem, 9vw, 4.3rem); font-weight: 850; line-height: 0.92;
 #scores dd { height: 12px; margin: 0; border-radius: 6px; background: rgb(26 26 24 / 0.16); }
 #scores i { display: block; height: 100%; border-radius: 6px; background: var(--tar); transition: width 0.25s; }
 #howto .choose { margin-top: 0.5rem; }
-#controls { display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 0.9rem; align-items: center; margin-top: 1rem; }
-#controls dd { margin: 0; line-height: 1.3; }
+#controls, #moves { display: grid; grid-template-columns: auto 1fr; gap: 0.35rem 0.9rem; align-items: center; margin-top: 1rem; }
+#controls dd, #moves dd { margin: 0; line-height: 1.3; }
+#moves { margin-top: 0.4rem; }
+#moves dt { font-weight: 700; white-space: nowrap; }
+#moves kbd { display: inline-block; min-width: 1.9em; padding: 0.35em 0.5em 0.15em; border-radius: 5px; background: var(--tar); color: #fff; font-size: 0.88rem; font-weight: 750; text-align: center; }
+#goallist { list-style: none; margin-top: 0.8rem; padding: 0; }
+#goallist li { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; padding: 0.62rem 0 0.5rem; border-top: 2px solid rgb(26 26 24 / 0.16); font-weight: 650; line-height: 1.25; }
+#goallist b { flex: none; font-weight: 800; font-variant-numeric: tabular-nums; }
+#goallist .done b { padding: 0.15em 0.6em 0; border-radius: 5px; background: #12603f; color: #fff; }
+#goalcount { margin-left: 0.25rem; opacity: 0.75; font-variant-numeric: tabular-nums; }
 #controls dd strong { font-weight: 800; }
 #controls button, #controls kbd { display: block; width: 100%; min-width: 5.4rem; min-height: 40px; padding: 0.55rem 0.7rem 0.35rem; border: 0; border-radius: 6px; background: var(--tar); color: #fff; font-size: 0.95rem; font-weight: 750; text-align: center; }
 #controls button:hover { background: #3b3a34; }
@@ -109,6 +117,17 @@ kbd { font: inherit; font-weight: 800; }
 #race span { font-size: 1.3rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 #race u { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgb(255 255 255 / 0.25); overflow: hidden; }
 #race i { display: block; height: 100%; background: var(--sign); transform-origin: left; }
+
+/* The chain of moves being ridden */
+#chain { position: absolute; top: calc(max(0.9rem, env(safe-area-inset-top)) + 4rem); right: max(1.25rem, env(safe-area-inset-right)); min-width: 11rem; color: #fff; text-align: right; text-shadow: 0 1px 6px rgb(0 0 0 / 0.75); opacity: 0; transition: opacity 0.3s; font-variant-numeric: tabular-nums; }
+#chain.on { opacity: 1; }
+#chain b { font-size: 2rem; font-weight: 850; letter-spacing: -0.02em; }
+#chain em { margin-left: 0.5rem; font-style: normal; font-size: calc(2rem + var(--flow, 0) * 1.1rem); font-weight: 850; line-height: 1; color: var(--sign); }
+#chain u { display: block; height: 8px; margin-top: 0.15rem; padding: 2px; border-radius: 4px; background: rgb(26 26 24 / 0.75); }
+#chain i { display: block; height: 100%; border-radius: 2px; background: var(--sign); transform-origin: right; }
+#chain ul { list-style: none; margin-top: 0.4rem; padding: 0; font-weight: 700; }
+#chain li + li { opacity: 0.75; }
+#chain li span { display: inline-block; min-width: 3.4em; margin-left: 0.4em; color: var(--sign); }
 
 #shout { position: absolute; top: 25%; left: 0; right: 0; text-align: center; color: #fff; opacity: 0; transition: opacity 0.35s; text-shadow: 0 2px 10px rgb(0 0 0 / 0.6); }
 #shout.on { opacity: 1; transition: none; }
@@ -185,6 +204,7 @@ kbd { font: inherit; font-weight: 800; }
   #place strong { font-size: 1.05rem; } #place span { font-size: 0.85rem; }
   #dial { margin-top: 0.25rem; } #dial b { font-size: 2.4rem; }
   #clock { display: none; }
+  #chain { min-width: 8rem; font-size: 0.85rem; } #chain b { font-size: 1.45rem; } #chain em { font-size: calc(1.45rem + var(--flow, 0) * 0.7rem); }
   #tools { gap: 0.25rem; }
   #tools button { padding: 0.2rem 0.55rem 0; font-size: 0.82rem; }
   #card { left: 50%; translate: -50% 1rem; bottom: 6.4rem; width: min(22rem, calc(100vw - 1.5rem)); padding: 0.75rem 1rem 0.65rem; }
@@ -201,11 +221,12 @@ kbd { font: inherit; font-weight: 800; }
   #corner2 { top: calc(max(0.6rem, env(safe-area-inset-top)) + 3.3rem); }
   #race { top: calc(max(0.6rem, env(safe-area-inset-top)) + 12.6rem); }
   #shout { top: 36%; }
+  #chain { top: calc(max(0.6rem, env(safe-area-inset-top)) + 9.6rem); right: 1rem; }
   #offer, #help { bottom: 17.5rem; }
   #card { bottom: auto; top: calc(max(0.6rem, env(safe-area-inset-top)) + 12.4rem); }
   #card p { font-size: 0.88rem; line-height: 1.3; }
 }
-@media (pointer: coarse) and (orientation: landscape) { #race { left: 188px; translate: none; margin-left: var(--edge); } #card { bottom: 0.8rem; width: min(20rem, 38vw); } #offer { bottom: 0.8rem; } #help { bottom: 0.9rem; max-width: 36vw; } }
+@media (pointer: coarse) and (orientation: landscape) { #race { left: 188px; translate: none; margin-left: var(--edge); } #chain { top: calc(max(0.6rem, env(safe-area-inset-top)) + 3.4rem); right: calc(max(1rem, env(safe-area-inset-right)) + 8rem); } #card { bottom: 0.8rem; width: min(20rem, 38vw); } #offer { bottom: 0.8rem; } #help { bottom: 0.9rem; max-width: 36vw; } }
 @media (pointer: fine) and (max-width: 1100px) { #race { top: 4.4rem; } }
 @media (max-height: 520px) { .board { padding: 1.3rem 1.7rem; } h1 br { display: none; } h1 { font-size: 2.2rem; } .board p { margin-top: 0.4rem; } .choose { margin-top: 0.9rem; } }
 @media (prefers-reduced-motion: reduce) { #card, #shout { transition: none; } }

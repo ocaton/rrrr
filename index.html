@@ -24,6 +24,7 @@
             <button type="button" id="races" disabled>Pick a race</button>
             <button type="button" class="line" data-open="garage" disabled>Rider and bike</button>
             <button type="button" class="line" data-open="howto" disabled>How to ride</button>
+            <button type="button" class="line" data-open="goals" disabled>Goals <span id="goalcount"></span></button>
             <button type="button" class="line" data-open="settings" disabled>Settings</button>
           </div>
         </section>
@@ -47,8 +48,20 @@
           <div class="choose"><button type="button" id="practise">Practise each move</button></div>
           <p>A short ride that teaches one move at a time.</p>
           <dl id="controls"></dl>
+          <h3>Tricks in the air</h3>
+          <dl id="moves"></dl>
+          <p>Each one has to be mostly finished before you land. With enough height you can fit in two.</p>
+          <h3>Chains</h3>
+          <p>Tricks, jumps, rooftops, smashing things and riding very fast all score. Keep them close together and they multiply. A big chain also makes you faster. Slow down and it is banked, crash and it is gone.</p>
+          <h3>Changing keys</h3>
           <p id="keyhelp">Arrow keys steer too. To change a key, choose it above and press the new one.</p>
           <button type="button" class="line" id="resetkeys">Put the usual keys back</button>
+        </section>
+
+        <section id="goals" hidden>
+          <header><h2>Goals</h2><button type="button" class="back">Done</button></header>
+          <p id="bestchain"></p>
+          <ul id="goallist"></ul>
         </section>
 
         <section id="settings" hidden>
@@ -85,6 +98,7 @@
         <button type="button" data-do="reset">Reset<kbd data-key="reset">R</kbd></button>
         <button type="button" data-do="menu">Menu<kbd>Esc</kbd></button>
       </div>
+      <div id="chain" aria-hidden="true"><b></b><em></em><u><i></i></u><ul></ul></div>
       <div id="shout" aria-live="polite"></div>
       <div id="card" aria-live="polite"><strong></strong><p></p><span></span></div>
       <button type="button" id="offer" hidden><strong></strong><span></span><kbd>Enter</kbd></button>
@@ -95,7 +109,7 @@
         <div><button type="button" data-tap="trick">Trick<br />Kick</button><button type="button" data-hold="hop">Jump</button><button type="button" data-hold="sprint">Sprint</button><button type="button" data-hold="brake">Brake</button><button type="button" class="go" data-hold="gas">Pedal</button></div>
       </div>
       <section id="result" hidden>
-        <h2></h2><p></p>
+        <h2></h2><p></p><p id="points"></p>
         <div class="choose"><button type="button" id="next">Next race</button><button type="button" id="again">Race again</button><button type="button" id="roam">Ride freely</button></div>
       </section>
     </div>
@@ -110,7 +124,7 @@
         <h3>Take a taxi to <span id="tally"></span></h3>
         <div id="placelist"></div>
         <button type="button" id="leave" hidden>Leave this race</button>
-        <p>Tap anywhere on the map to start from there. In a race any way down counts: the yellow line is only the safe one. Blue dashes are stairways, orange dashes are dirt trails.</p>
+        <p>Tap anywhere on the map to start from there. In a race any way down counts: the yellow line is only the safe one. Blue dashes are stairways, orange dashes are dirt trails, and pink lines go over the rooftops.</p>
       </div>
     </section>
     <script type="module" src="/src/boot.js"></script>

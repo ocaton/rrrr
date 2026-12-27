@@ -110,6 +110,7 @@ const SPECIAL = { Tsuklakhang: 3, 'Enchey Monastery': 2, 'Lal Bazaar': 4, 'Sikki
 // Two landmarks have an outline on the map but no name, so name them by where they stand.
 const NAMED = [['Enchey Monastery', 478, -829], ['Lal Bazaar', -316, 283], ['Ganesh Tok hall', 690, -1445, 60], ['Ganesh Tok hall', 681, -1433, 60]];
 const mallWays = ways.filter((w) => w.n === 'Mahatma Gandhi Marg').flatMap((w) => w.v.map((i) => verts[i]));
+const HIPPED = new Set(['Lal Bazaar', 'Sikkim Legislative Assembly', 'Secretariat', 'Flower Exhibition Centre', 'Hanuman Tok', 'Ganesh Tok hall']), tops = dice(29);
 const seen = new Set();
 export const buildings = raw.buildings.filter((b) => { const k = b.p.slice(0, 4).join(); return !seen.has(k) && seen.add(k); }).map((b) => {
   const n = b.p.length / 2;
@@ -125,8 +126,23 @@ export const buildings = raw.buildings.filter((b) => { const k = b.p.slice(0, 4)
   const mall = !name && mallWays.some((v) => Math.hypot(v[0] - cx, v[1] - cz) < 25);
   const holy = name === 'Tsuklakhang' || name === 'Enchey Monastery' || ['monastery', 'temple', 'church', 'religious'].includes(b.t);
   const floors = SPECIAL[name] ?? (holy ? 2 : b.t === 'stadium' || b.t === 'grandstand' ? 2 : mall ? 4 + ((rnd() * 2.2) | 0) : area < 45 ? 1 + ((rnd() * 2) | 0) : area > 900 ? 2 + ((rnd() * 2) | 0) : 2 + ((rnd() * 4.8) | 0));
-  return { ...b, n: name, cnt: n, area, cx, cz, floors, holy, mall, top: b.hi + floors * FLOOR };
+  const o = { ...b, n: name, cnt: n, area, cx, cz, floors, holy, mall, top: b.hi + floors * FLOOR };
+  // What is on top, because you can ride up there: a tin gable, an open terrace under tin, or a plain flat roof
+  if (holy) o.wall = o.top + 6; // nobody rides on a monastery
+  o.roof = holy ? 'holy' : HIPPED.has(name) ? 'hip' : n === 4 && area < 260 && !mall && tops() < 0.34 ? 'gable' : n === 4 && area < 420 && tops() < 0.22 ? 'shed' : 'flat';
+  if (o.roof === 'gable') { // the ridge runs along the longer side
+    const L = (i) => Math.hypot(b.p[((i + 1) % 4) * 2] - b.p[i * 2], b.p[((i + 1) % 4) * 2 + 1] - b.p[i * 2 + 1]), s = L(0) >= L(1) ? 0 : 1, l = L(s) || 1;
+    o.ridge = { s, rise: Math.min(L(s + 1) * 0.32, 3), half: L(s + 1) / 2 || 1, nx: (b.p[((s + 1) % 4) * 2 + 1] - b.p[s * 2 + 1]) / l, nz: -(b.p[((s + 1) % 4) * 2] - b.p[s * 2]) / l };
+  }
+  return o;
 });
+/** The height of a roof at a point, for wheels: `y` tells a terrace from the tin above it. */
+export function roofAt(b, x, z, y) {
+  if (b.roof === 'gable') return b.top + b.ridge.rise * Math.max(0, 1 - Math.abs((x - b.cx) * b.ridge.nx + (z - b.cz) * b.ridge.nz) / b.ridge.half);
+  if (b.roof === 'hip') { const d = nearestWall(b, x, z)[0], c = Math.hypot(x - b.cx, z - b.cz); return b.top + 3.4 * Math.min(1, d / (d + c || 1)); }
+  if (b.roof === 'shed') { const d = nearestWall(b, x, z)[0], c = Math.hypot(x - b.cx, z - b.cz), tin = b.top + 2.3 + 1.2 * Math.min(1, (d / (d + c || 1)) * 1.4); if (y > tin - 0.8) return tin; }
+  return b.top;
+}
 /** Solid things that are modelled by hand (statues, the stupa, stations) but still need walls to bump into. */
 export function addSolid(x, z, r, base, top, sides = 8, yaw = 0) {
   const p = [];
@@ -195,6 +211,16 @@ const rampSquares = new Squares(8);
   }
 }
 
+// Planks laid from street to roof and from roof to roof (src/roofs.js decides where)
+export const planks = [];
+const plankSquares = new Squares(8);
+export function addPlank(p, q, y0, y1, w, kind) {
+  const len = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, k = { x: p[0], z: p[1], y: y0, y1, len, w, kind, ux: (q[0] - p[0]) / len, uz: (q[1] - p[1]) / len, way: { k: 'plank' } };
+  planks.push(k); plankSquares.add(k, Math.min(p[0], q[0]) - w, Math.min(p[1], q[1]) - w, Math.max(p[0], q[0]) + w, Math.max(p[1], q[1]) + w);
+  return k;
+}
+export const ROOF = { k: 'roof' };
+
 /**
  * What a wheel at this spot would rest on. Streets stack up on these slopes, so take
  * the highest surface that isn't above `y`; roofs count too.
@@ -215,15 +241,22 @@ export function surface(x, z, y) {
     const dx = x - r.x, dz = z - r.z, u = dx * r.dx + dz * r.dz, v = dx * r.dz - dz * r.dx;
     if (u >= 0 && u <= RAMP.long && Math.abs(v) <= RAMP.wide / 2 && Math.abs(h - r.y) < 2.5) { h += (RAMP.high * u) / RAMP.long; break; }
   }
-  for (const b of buildingsAt(x, z)) if (b.top <= y + 0.8 && b.top > h && insideBuilding(b, x, z)) { h = b.top; way = null; }
-  return { h, way, low: g, line: way && best.line };
+  let line = way && best.line;
+  for (const b of buildingsAt(x, z)) if (b.top <= y + 0.8 && b.top + 3.5 > h && !(b.top <= h && b.roof === 'flat') && insideBuilding(b, x, z)) { const t = b.roof ? roofAt(b, x, z, y) : b.top; if (t > h && t <= y + 0.9) { h = t; way = b.roof ? ROOF : null; line = null; } }
+  for (const k of plankSquares.at(x, z)) {
+    const dx = x - k.x, dz = z - k.z, u = dx * k.ux + dz * k.uz, v = dx * k.uz - dz * k.ux;
+    if (u < 0 || u > k.len || Math.abs(v) > k.w / 2) continue;
+    const t = k.y + ((k.y1 - k.y) * u) / k.len;
+    if (t > h - 0.3 && t <= y + 0.9) { h = Math.max(h, t); way = k.way; line = { cx: k.x + k.ux * u, cz: k.z + k.uz * u, ux: k.ux, uz: k.uz, d: Math.abs(v), hw: k.w / 2, high: t - g > 1.5 }; }
+  }
+  return { h, way, low: g, line };
 }
 
 /** Push a circle out of any walls. Returns the push, or null. */
 export function pushFromWalls(x, z, y, r) {
   let ox = 0, oz = 0, hit = false;
   for (const b of buildingsAt(x, z)) {
-    if (y > b.top - 0.8) continue;
+    if (y > (b.wall ?? b.top) - 0.8) continue;
     const [d, qx, qz] = nearestWall(b, x + ox, z + oz);
     const within = insideBuilding(b, x + ox, z + oz);
     if (!within && d >= r) continue;
