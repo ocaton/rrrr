@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="theme-color" content="#f6c21c" />
+    <meta name="description" content="Drive a car or motorbike round the real streets of Gangtok, in your browser." />
+    <title>Gangtok Free Roam</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23f6c21c'/%3E%3Cpath d='M10 26c0-7 12-7 12-13S10 9 10 5' fill='none' stroke='%231a1a18' stroke-width='4'/%3E%3C/svg%3E" />
+  </head>
+  <body class="menu">
+    <canvas id="view" aria-label="3D view of Gangtok"></canvas>
+
+    <main id="menu">
+      <div class="board">
+        <h1>Gangtok<br />Free Roam</h1>
+        <p>Real streets, real hills, nowhere to be.</p>
+        <div class="choose">
+          <button type="button" data-ride="car" disabled>Take the car</button>
+          <button type="button" data-ride="bike" disabled>Take the motorbike</button>
+        </div>
+      </div>
+      <p class="credit">Streets and buildings © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>. Elevation: SRTM, via Terrain Tiles on AWS.</p>
+    </main>
+
+    <div id="hud" hidden>
+      <div id="place" aria-live="polite"><strong></strong><span></span></div>
+      <div id="dial"><b>0</b> km/h<span id="clock"></span></div>
+      <div id="mapbox"><canvas id="minimap" width="360" height="360" aria-hidden="true"></canvas><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a></div>
+      <div id="tools">
+        <button type="button" data-do="swap">Swap<kbd>V</kbd></button>
+        <button type="button" data-do="view">View<kbd>C</kbd></button>
+        <button type="button" data-do="time">Time<kbd>T</kbd></button>
+        <button type="button" data-do="reset">Reset<kbd>R</kbd></button>
+        <button type="button" data-do="mute">Sound<kbd>M</kbd></button>
+      </div>
+      <p id="help">Drive with <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or the arrow keys. <kbd>Space</kbd> slides, <kbd>H</kbd> honks.</p>
+      <div id="touch">
+        <div><button type="button" data-hold="left" aria-label="Steer left">◀</button><button type="button" data-hold="right" aria-label="Steer right">▶</button></div>
+        <div><button type="button" data-do="horn">Horn</button><button type="button" data-hold="slide">Slide</button><button type="button" data-hold="brake">Brake</button><button type="button" class="go" data-hold="gas">Go</button></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
