@@ -110,6 +110,7 @@ function buildStreets(group) {
   const top = new Soup(), sides = new Soup(), paint = new Soup(), flights = new Map();
   const flight = (p) => { const k = `${Math.floor(p[0] / 200)},${Math.floor(p[1] / 200)}`; if (!flights.has(k)) flights.set(k, new Soup()); return flights.get(k); };
   const stone = col('#9c9384'), white = col('#f2efe2'), done = new Set();
+  const TILE = ['#c9a98a', '#bd9878', '#e3d8c4'].map(col);
   const FLAG = ['#2f62ad', '#f5f3ea', '#c8352b', '#3c8a4a', '#edbd2d'].map(col), riser = col('#857d70');
   ways.forEach((w, wi) => {
     const painted = wi % 3 === 0, tone = col('#c6bead');
@@ -142,6 +143,11 @@ function buildStreets(group) {
         }
       } else for (let k = 0; k < bands; k++) {
         const t0 = k / bands, t1 = (k + 1) / bands;
+        if (w.n === 'Mahatma Gandhi Marg') { // laid in squares of tile, with a paler border
+          const l0 = mix(a.L, b.L, t0), r0 = mix(a.R, b.R, t0), l1 = mix(a.L, b.L, t1), r1 = mix(a.R, b.R, t1), N = 11;
+          for (let c = 0; c < N; c++) top.quad(mix(l0, r0, c / N), mix(l0, r0, (c + 1) / N), mix(l1, r1, (c + 1) / N), mix(l1, r1, c / N), c === 0 || c === N - 1 ? TILE[2] : TILE[(k + i + c) % 2]);
+          continue;
+        }
         top.quad(mix(a.L, b.L, t0), mix(a.R, b.R, t0), mix(a.R, b.R, t1), mix(a.L, b.L, t1), (bands > 1 ? k : i) % 2 ? base : alt);
       }
       const drop = (p) => [p[0], p[1] - 3.2, p[2]];
@@ -516,12 +522,12 @@ class Loose {
 }
 
 function buildFurniture(group) {
-  const loose = new Loose(group), rails = [], lamps = [], pools = [], planters = [], benches = [], stalls = [];
+  const loose = new Loose(group), rails = [], lamps = [], pools = [], planters = [], benches = [], stalls = [], awnings = [[], [], [], []];
   const free = (x, z, r) => !buildingsAt(x, z).some((b) => insideBuilding(b, x, z) || nearestWall(b, x, z)[0] < r);
   for (const w of ways) {
     if (FOOT.has(w.k)) continue;
     const mall = w.n === 'Mahatma Gandhi Marg', lit = w.k !== 'service' && w.k !== 'residential';
-    let lamp = 14, rail = 0, planter = 0, side = 1;
+    let lamp = 14, rail = 0, planter = 0, side = 1, market = 0;
     for (let i = 1; i < w.v.length; i++) {
       const a = verts[w.v[i - 1]], b = verts[w.v[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (len < 0.5) continue;
@@ -547,7 +553,27 @@ function buildFurniture(group) {
         }
         side = -side;
       }
-      if (mall && (planter += len) > 11) {
+      // Down the middle: planters and benches back to back. Either side: a row of stalls facing the walkers.
+      if (mall && b[3] > 11) {
+        const landmark = (x, z, r) => [[-181, -154], [-193, -29], [-177, -178], [-243, 328]].some((q) => Math.hypot(q[0] - x, q[1] - z) < r);
+        const inTheWay = (x, z) => { let n = 0; eachStreet(x, z, 1.2, (o) => { if (o !== w && o.n !== w.n) n++; }); return n > 0; };
+        if ((planter += len) > 6.5) {
+          planter = 0;
+          const [x, y, z] = [b[0], b[2] + 0.06, b[1]];
+          if (!landmark(x, z, 4.5) && !inTheWay(x, z)) {
+            if (side > 0) planters.push([x, y, z, yaw]);
+            else for (const s of [-1, 1]) benches.push([x + dz * 0.5 * s, y, z - dx * 0.5 * s, Math.atan2(dz * s, -dx * s)]);
+          }
+          side = -side;
+        }
+        if ((market += len) > 4.4) {
+          market = 0;
+          for (const s of [-1, 1]) {
+            const o = Math.min(6.3, b[3] / 2 - 2.2), x = b[0] + dz * o * s, z = b[1] - dx * o * s;
+            if (rnd() < 0.72 && !landmark(x, z, 5) && !inTheWay(x, z) && free(x, z, 1.3)) awnings[(rnd() * awnings.length) | 0].push([x, b[2] + 0.06, z, Math.atan2(-dz * s, dx * s)]);
+          }
+        }
+      } else if (mall && (planter += len) > 11) {
         planter = 0;
         planters.push([b[0], b[2] + 0.05, b[1], 0]);
         const [x, y, z] = at(1, -1.2)(side);
@@ -562,6 +588,7 @@ function buildFurniture(group) {
   loose.add(props.planter(), planters, 0.6, 0.3);
   loose.add(props.bench(), benches, 0.6, 0.12);
   loose.add(props.stall(), stalls, 0.9, 0.2);
+  ['#d9482f', '#2f7f57', '#e0a526', '#2f62ad'].forEach((c, i) => loose.add(props.stall(c, i), awnings[i], 0.95, 0.2));
   group.add(scatter(props.pole(), lamps));
 
   // Lamps at night: a bright head and a soft pool on the street, no real lights needed.

@@ -102,7 +102,7 @@ export const buildings = raw.buildings.filter((b) => { const k = b.p.slice(0, 4)
   area = Math.abs(area) / 2;
   let name = NAMED.find(([, x, z]) => area > 300 && Math.hypot(cx - x, cz - z) < 12)?.[0] ?? b.n;
   if (name === 'Tsuklakhang' && area < 500) name = undefined; // the chapel's outbuildings share its name
-  const mall = !name && mallWays.some((v) => Math.hypot(v[0] - cx, v[1] - cz) < 19);
+  const mall = !name && mallWays.some((v) => Math.hypot(v[0] - cx, v[1] - cz) < 25);
   const holy = name === 'Tsuklakhang' || name === 'Enchey Monastery' || ['monastery', 'temple', 'church', 'religious'].includes(b.t);
   const floors = SPECIAL[name] ?? (holy ? 2 : b.t === 'stadium' || b.t === 'grandstand' ? 2 : mall ? 3 + ((rnd() * 2) | 0) : area < 45 ? 1 + ((rnd() * 2) | 0) : area > 900 ? 2 + ((rnd() * 2) | 0) : 2 + ((rnd() * 4.4) | 0));
   return { ...b, n: name, cnt: n, area, cx, cz, floors, holy, mall, top: b.hi + floors * FLOOR };

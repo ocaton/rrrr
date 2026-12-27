@@ -187,8 +187,10 @@ export const props = {
   planter: () => merge([part(taper(1.3, 0.6, 1.3, 1.15, -0.08, -0.08), '#e9e4d6', 0, 0.3, 0), part(new THREE.IcosahedronGeometry(0.62, 1), '#4f8a45', 0, 0.85, 0),
     ...[[0.35, 0.2], [-0.3, 0.3], [0.05, -0.42], [-0.35, -0.2]].map(([x, z], i) => part(new THREE.IcosahedronGeometry(0.15, 0), ['#e2473b', '#f3c02e', '#e87ca6', '#ffffff'][i], x, 1.3, z))]),
   bench: () => merge([part(box(1.7, 0.08, 0.5), '#8a5a34', 0, 0.46, 0), part(box(1.7, 0.45, 0.07), '#8a5a34', 0, 0.78, -0.24, -0.12), part(box(0.08, 0.46, 0.45), BLACK, 0.7, 0.23, 0), part(box(0.08, 0.46, 0.45), BLACK, -0.7, 0.23, 0)]),
-  stall: () => merge([part(box(1.8, 0.85, 0.9), '#3d7fa6', 0, 0.55, 0), part(box(2.2, 0.08, 1.5), '#d9482f', 0, 2.05, 0.1, 0.12), part(cyl(0.035, 2, 5), CHROME, 0.95, 1, 0.5), part(cyl(0.035, 2, 5), CHROME, -0.95, 1, 0.5),
-    part(cyl(0.035, 2, 5), CHROME, 0.95, 1, -0.5), part(cyl(0.035, 2, 5), CHROME, -0.95, 1, -0.5), part(cyl(0.28, 0.3, 10), CHROME, 0.4, 1.12, 0), part(cyl(0.28, 0.2, 10), CHROME, -0.35, 1.07, 0)]),
+  stall: (awning = '#d9482f', goods = 0) => merge([part(box(2.1, 0.8, 0.95), ['#8a5a34', '#3d7fa6', '#7a4a34', '#e9e4d6'][goods], 0, 0.45, 0), part(box(2.2, 0.06, 1.1), '#d8c39a', 0, 0.88, 0),
+    ...[-1, 1].flatMap((s) => [0, 1, 2, 3, 4].map((i) => part(box(0.52, 0.05, 0.98), i % 2 ? '#f7f4ea' : awning, -1.04 + i * 0.52, 2.28, s * 0.44, s * 0.32))), // striped awning
+    ...[-1, 1].flatMap((a) => [-1, 1].map((b) => part(cyl(0.03, 2.2, 4), CHROME, a * 1.02, 1.1, b * 0.7))),
+    ...Array.from({ length: 10 }, (_, i) => part(new THREE.IcosahedronGeometry(0.15, 0), [['#e2473b', '#f0a62b', '#6da544'], ['#e87ca6', '#f3c02e', '#8e5bb5'], ['#c9803a', '#f1e7cf', '#a8442f'], ['#d6281e', '#2f62ad', '#f6c21c']][goods][i % 3], -0.85 + (i % 5) * 0.42, 1, i < 5 ? 0.25 : -0.25))]),
   pole: () => merge([part(cyl(0.07, 5.2, 6), '#3a4a45', 0, 2.6, 0), part(box(0.06, 0.06, 1.3), '#3a4a45', 0, 5.15, 0.6)]),
   tank: () => part(new THREE.CylinderGeometry(0.42, 0.62, 1.3, 7, 1, false), '#26282a', 0, 0.65, 0),
   pine: () => merge([part(cyl(0.22, 1.6, 5), '#5a4232', 0, 0.6, 0), ...[[2.1, 3.4, 2.6], [1.6, 3, 4.5], [1, 2.6, 6.4]].map(([r, h, y], i) => part(new THREE.ConeGeometry(r, h, 7), ['#2c5a41', '#33664a', '#3b7252'][i], 0, y, 0, 0, i))]),

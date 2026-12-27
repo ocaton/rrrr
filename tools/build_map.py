@@ -85,6 +85,9 @@ near = Heights(15, SOUTH - .004, WEST - .004, NORTH + .004, EAST + .004, blur=3.
 WIDTH = {'trunk': 9.5, 'primary': 9.5, 'secondary': 9, 'tertiary': 8, 'unclassified': 7, 'residential': 6.5,
          'living_street': 6.5, 'service': 5.5, 'pedestrian': 10, 'footway': 3.4, 'path': 3.2, 'steps': 3.4}
 FOOT = {'footway', 'path', 'steps'}
+MALL, MALL_WIDTH = 'Mahatma Gandhi Marg', 19  # mapped buildings on either side stand about 20 m apart
+MALL_SOUTH = 1436359674  # its southern half has no name on the map
+wide = lambda w: MALL_WIDTH if w['n'] == MALL else WIDTH[w['k']]
 verts, ids, ways, plazas = [], {}, [], []
 def vertex(x, z, key=None):
     if key is not None and key in ids: return ids[key]
@@ -114,7 +117,7 @@ for e in elements:
         if inside(x, z): run.append(vertex(x, z, e['nodes'][i]))
         elif run: run = []; runs.append(run)
     for r in runs:
-        if len(r) > 1: ways.append({'k': kind, 'n': t.get('name', ''), 'v': r, 'one': t.get('oneway') == 'yes'})
+        if len(r) > 1: ways.append({'k': kind, 'n': MALL if e['id'] == MALL_SOUTH else t.get('name', ''), 'v': r, 'one': t.get('oneway') == 'yes'})
 
 P = np.array(verts)
 def neighbours(select):
@@ -161,11 +164,27 @@ for e in elements:
         p = poly(g)
         if p.area > 12 and inside(p.centroid.x, p.centroid.y): real.append((p, t))
 
+# Settle MG Marg midway between the real buildings that face it.
+real_all = STRtree([p for p, _ in real])
+for w in ways:
+    if w['n'] != MALL: continue
+    v, shift = w['v'], np.zeros((len(w['v']), 2))
+    for i in range(1, len(v) - 1):
+        d = P[v[i + 1]] - P[v[i - 1]]
+        side = np.array([d[1], -d[0]]) / (np.hypot(*d) or 1)
+        gap = []
+        for s in (1, -1):
+            ray = LineString([P[v[i]], P[v[i]] + side * s * 15])
+            hits = [real[k][0].distance(Point(P[v[i]])) for k in real_all.query(ray, predicate='intersects')]
+            gap.append(min(hits, default=11))
+        shift[i] = side * np.clip((gap[0] - gap[1]) / 2, -4, 4)
+    for _ in range(12): shift[1:-1] = (shift[:-2] + shift[1:-1] * 2 + shift[2:]) / 4
+    P[v] += shift
 drive_lines = [LineString(P[w['v']]) for w in ways if w['k'] not in FOOT]
 line_tree = STRtree(drive_lines)
 def road_gap(p): return p.distance(drive_lines[line_tree.nearest(p)])
 # Cut buildings back wherever a street, path or stairway needs room to ride through.
-corridors = [LineString(P[w['v']]).buffer(1.75 if w['k'] in FOOT else 2.8, cap_style='flat') for w in ways]
+corridors = [LineString(P[w['v']]).buffer(1.75 if w['k'] in FOOT else 6.5 if w['n'] == MALL else 2.8, cap_style='flat') for w in ways]
 corridor_tree = STRtree(corridors)
 kept, dropped = [], 0
 for p, t in real:
@@ -191,7 +210,7 @@ clear = [Point(x, z).buffer(r) for x, z, r in PLOTS.values()] + [p for v in open
 
 # Where the map has streets but no outlines yet, add plausible neighbours.
 tree_pts = [p for p, _, _ in kept]
-blocked = unary_union([LineString(P[w['v']]).buffer(WIDTH[w['k']] / 2 + (.5 if w['k'] in FOOT else 1)) for w in ways] + clear).buffer(0)
+blocked = unary_union([LineString(P[w['v']]).buffer(wide(w) / 2 + (.5 if w['k'] in FOOT else 1)) for w in ways] + clear).buffer(0)
 from shapely.prepared import prep
 blocked_p = prep(blocked)
 real_tree = STRtree(tree_pts)
@@ -202,16 +221,16 @@ for w in sorted(ways, key=lambda w: w.get('n') != 'Mahatma Gandhi Marg'):  # the
     for side in (-1, 1):
         s = random.uniform(4, 10)
         while s < line.length - 4:
-            wide, deep = random.uniform(8, 13), random.uniform(8, 11)
+            broad, deep = random.uniform(8, 13), random.uniform(8, 11)
             a, b = line.interpolate(s - 1), line.interpolate(s + 1)
             ang = math.atan2(b.y - a.y, b.x - a.x)
-            off = WIDTH[w['k']] / 2 + (1.1 if mall else 1.6) + deep / 2
+            off = wide(w) / 2 + (1.1 if mall else 1.6) + deep / 2
             cx, cz = (a.x + b.x) / 2 - math.sin(ang) * off * side, (a.y + b.y) / 2 + math.cos(ang) * off * side
-            s += wide + (random.uniform(.2, 1.2) if mall else random.uniform(1, 9))
+            s += broad + (random.uniform(.2, 1.2) if mall else random.uniform(1, 9))
             if random.random() < (.04 if mall else .55 if w['k'] in ('trunk', 'primary') else .4) or not inside(cx, cz): continue
             e, w_, s_, n_ = near.at([cx + 8, cx - 8, cx, cx], [cz, cz, cz + 8, cz - 8])
             if not mall and abs(e - w_) + abs(s_ - n_) > 19: continue  # too steep to build on
-            q = affinity.rotate(box(cx - wide / 2, cz - deep / 2, cx + wide / 2, cz + deep / 2), ang, use_radians=True)
+            q = affinity.rotate(box(cx - broad / 2, cz - deep / 2, cx + broad / 2, cz + deep / 2), ang, use_radians=True)
             if blocked_p.intersects(q) or len(real_tree.query(q, predicate='dwithin', distance=.2 if mall else 1.2)): continue
             if any(abs(o.centroid.x - cx) < 24 and abs(o.centroid.y - cz) < 24 and q.distance(o) < (.15 if mall else 1.2) for o in added): continue
             added.append(q)
@@ -223,16 +242,16 @@ for w in ways:
     for side, row in ((-1, 14), (1, 14), (-1, 27), (1, 27)):
         s = random.uniform(4, 16)
         while s < line.length - 4:
-            wide, deep = random.uniform(7, 12), random.uniform(7, 10)
+            broad, deep = random.uniform(7, 12), random.uniform(7, 10)
             a, b = line.interpolate(s - 1), line.interpolate(s + 1)
             ang = math.atan2(b.y - a.y, b.x - a.x)
             off = WIDTH[w['k']] / 2 + row + random.uniform(-1, 2)
             cx, cz = (a.x + b.x) / 2 - math.sin(ang) * off * side, (a.y + b.y) / 2 + math.cos(ang) * off * side
-            s += wide + random.uniform(3, 15)
+            s += broad + random.uniform(3, 15)
             if random.random() < .35 or not inside(cx, cz): continue
             e, w_, s_, n_ = near.at([cx + 8, cx - 8, cx, cx], [cz, cz, cz + 8, cz - 8])
             if abs(e - w_) + abs(s_ - n_) > 17: continue
-            q = affinity.rotate(box(cx - wide / 2, cz - deep / 2, cx + wide / 2, cz + deep / 2), ang + random.uniform(-.12, .12), use_radians=True)
+            q = affinity.rotate(box(cx - broad / 2, cz - deep / 2, cx + broad / 2, cz + deep / 2), ang + random.uniform(-.12, .12), use_radians=True)
             if blocked_p.intersects(q) or len(real_tree.query(q, predicate='dwithin', distance=1.8)): continue
             if any(abs(o.centroid.x - cx) < 22 and abs(o.centroid.y - cz) < 22 and q.distance(o) < 1.8 for o in added): continue
             added.append(q)
@@ -245,7 +264,13 @@ W = np.zeros(len(P))
 for w in ways:
     for i in w['v']:
         d = all_polys[btree.nearest(Point(P[i]))].distance(Point(P[i]))
-        W[i] = max(W[i], max(3 if w['k'] in FOOT else 4.8, min(WIDTH[w['k']], 2 * d - .5)))
+        room = min(wide(w), 2 * d - .5)
+        if w['n'] == MALL:  # don't hang over a street on another level
+            for o in ways:
+                if o is w or o['k'] in FOOT or o['n'] == MALL: continue
+                q = P[o['v']]; e = np.hypot(*(q - P[i]).T); k = int(e.argmin())
+                if e[k] < 16 and abs(H[o['v'][k]] - H[i]) > .6: room = min(room, 2 * (e[k] - WIDTH[o['k']] / 2 - .4))
+        W[i] = max(W[i], max(3 if w['k'] in FOOT else 4.8, room))
 for _ in range(4): W = np.array([min(W[i], .5 * W[i] + .5 * np.mean([W[j] for j in nb])) if (nb := nb_all[i]) else W[i] for i in range(len(P))])
 
 # ---------- Ground ----------

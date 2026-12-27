@@ -108,9 +108,9 @@ export class People {
     this.body = new THREE.InstancedMesh(body, paintwork, count);
     this.rest = new THREE.InstancedMesh(rest, paintwork, count);
     this.list = Array.from({ length: count }, (_, i) => {
-      const w = i < count * 0.4 ? all[i % all.length] : paths[(rnd() * paths.length) | 0];
+      const w = i < count * 0.55 ? all[i % all.length] : paths[(rnd() * paths.length) | 0];
       this.body.setColorAt(i, new THREE.Color(SHIRTS[(rnd() * SHIRTS.length) | 0]));
-      return { w, s: rnd() * (w.v.length - 1.01), dir: rnd() < 0.5 ? 1 : -1, v: 0.7 + rnd() * 0.7, off: (rnd() - 0.5) * 0.78, dodge: 0, hop: 0, phase: rnd() * 6, size: 0.9 + rnd() * 0.2 };
+      return { w, s: rnd() * (w.v.length - 1.01), dir: rnd() < 0.5 ? 1 : -1, v: 0.7 + rnd() * 0.7, off: (rnd() < 0.5 ? -1 : 1) * (0.08 + rnd() * 0.31), dodge: 0, hop: 0, phase: rnd() * 6, size: 0.9 + rnd() * 0.2 };
     });
     for (const m of [this.body, this.rest]) { m.castShadow = true; m.frustumCulled = false; scene.add(m); }
   }

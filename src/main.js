@@ -39,7 +39,7 @@ const mall = ways.find((w) => w.n === 'Mahatma Gandhi Marg');
 {
   const c = mall.v.map((i) => verts[i]), near = c.reduce((m, v, i) => (Math.hypot(v[0] + 181, v[1] + 154) < Math.hypot(c[m][0] + 181, c[m][1] + 154) ? i : m), 0), dir = near > c.length / 2 ? -1 : 1;
   const at = Math.min(c.length - 1, Math.max(0, near - dir * 4)), a = c[at], b = c[Math.min(c.length - 1, Math.max(0, at + dir * 2))], yaw = Math.atan2(b[0] - a[0], b[1] - a[1]);
-  player.place({ x: a[0] + Math.cos(yaw) * 2.4, y: a[2], z: a[1] - Math.sin(yaw) * 2.4, yaw });
+  player.place({ x: a[0] + Math.cos(yaw) * 3.2, y: a[2], z: a[1] - Math.sin(yaw) * 3.2, yaw });
 }
 
 // ---------- Words on screen ----------
