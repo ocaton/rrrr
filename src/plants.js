@@ -27,7 +27,14 @@ const blades = () => cutout(256, 128, [92, 112, 56], (g) => {
   }
   for (let i = 0; i < 7; i++) { g.fillStyle = ['#e9e2c8', '#d8b84a', '#c98fb2'][i % 3]; g.beginPath(); g.arc(40 + rnd() * 176, 50 + rnd() * 40, 2.6, 0, 7); g.fill(); }
 });
-export const treeMat = foliage(leaves()), grassMat = foliage(blades());
+// Whole trees as a picture, for the forest in the distance: a broad-leaved one on the left, a conifer on the right
+const portraits = () => cutout(256, 256, [38, 56, 32], (g) => {
+  const dab = (x, y, r, h, s, l) => { g.fillStyle = `hsl(${h} ${s}% ${l}%)`; g.beginPath(); g.ellipse(x, y, r, r * 0.7, rnd() * 3, 0, 7); g.fill(); };
+  g.fillStyle = '#4a3a2b'; g.fillRect(60, 170, 8, 86); g.fillRect(189, 200, 6, 56);
+  for (let i = 0; i < 620; i++) { const a = rnd() * 6.3, d = Math.sqrt(rnd()), y = 98 + Math.sin(a) * d * 84; dab(64 + Math.cos(a) * d * 56, y, 5 + rnd() * 6, 84 + rnd() * 24, 32 + rnd() * 14, 13 + (1 - y / 182) * 20 + rnd() * 9); }
+  for (let i = 0; i < 900; i++) { const t = Math.pow(rnd(), 0.62), side = rnd() * 2 - 1, y = 8 + t * 214 + Math.abs(side) * 10; dab(192 + side * (3 + t * 50 * (0.75 + 0.25 * Math.abs(Math.sin(t * 19)))), y, 3 + rnd() * 5, 104 + rnd() * 34, 20 + rnd() * 14, 9 + (1 - Math.abs(side)) * 5 + rnd() * 11); }
+});
+export const treeMat = foliage(leaves(), 'near'), grassMat = foliage(blades()), distantMat = foliage(portraits(), 'far');
 
 class Cards {
   p = []; n = []; u = []; c = [];
@@ -58,6 +65,12 @@ export function pineTree() {
       k.quad([P(b, r, y), P(a, r, y), P(a, 0.05, y + h), P(b, 0.05, y + h)], [[u0, 0.16], [u0 + 0.115, 0.16], [u0 + 0.115, 0.99], [u0, 0.99]], [N(b), N(a), N(a), N(b)], [1.15, 1.15, 0.6, 0.6]);
     }
   }
+  return k.done();
+}
+/** Two crossed pictures of a tree. */
+export function distantTree(pine) {
+  const k = new Cards(), w = pine ? 2.7 : 3.1, h = pine ? 9.2 : 6.6, u = pine ? 0.5 : 0;
+  for (const a of [0.4, 1.97]) { const x = Math.cos(a) * w, z = Math.sin(a) * w; k.quad([[-x, -0.3, -z], [x, -0.3, z], [x, h, z], [-x, h, -z]], [[u + 0.01, 0.01], [u + 0.49, 0.01], [u + 0.49, 0.99], [u + 0.01, 0.99]], [0, 1, 0], [0.75, 0.75, 1.1, 1.1]); }
   return k.done();
 }
 export function tuft() {

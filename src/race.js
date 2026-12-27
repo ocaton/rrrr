@@ -1,6 +1,6 @@
 // Downhill races: routes through real stairs and lanes, rivals, gates and results.
 import * as THREE from 'three';
-import { cornerNear, nearestStreet, verts, waysTo } from './map.js';
+import { cornerNear, nearestStreet, verts, ways, waysTo } from './map.js';
 import { cyclist } from './models.js';
 
 // Any way down counts. `via` is the one place a long race has to pass through.
@@ -10,11 +10,16 @@ export const RACES = [
   { id: 'enchey', name: 'Enchey Drop', stops: [[500, -883], [-142, -215]], about: 'The monastery to MG Marg', pace: 0.94 },
   { id: 'ropeway', name: 'Beat the Ropeway', stops: [[-71, 528], [-750, 1177]], about: 'Tashiling to Deorali', pace: 0.97 },
   { id: 'bottom', name: 'Top to Bottom', stops: [[500, -883], [-162, -198], [-884, 1386]], about: 'Enchey to Do Drul Chorten', pace: 1 },
+  { id: 'forest', name: 'Forest Run', stops: [[735, -1465], [471, -989], [-162, -198]], about: 'Ganesh Tok through the woods to MG Marg', pace: 0.96 },
+  { id: 'kangch', name: 'Kangchenjunga Run', stops: [[735, -1465], [150, -4670]], about: 'Ganesh Tok to Tashi View Point', pace: 1 },
 ];
 const STEP = 3, G = 9.4;
 // The yellow line keeps to streets and stairs. Trails, and better stairs, are for you to find.
 const SAFE = { foot: 1.9, trail: 80 }, QUICK = { foot: 0.95, trail: 0.9 };
 const TASTES = [{ foot: 3, trail: 80 }, { foot: 1.1, trail: 20 }, { foot: 0.7, trail: 1 }, { foot: 0.9, trail: 0.65 }, { foot: 0.5, trail: 0.5 }];
+
+// MG Marg has lamps and trees down the middle, so everyone keeps to the left of them there
+const LEFT = 3, split = new Set(ways.filter((w) => w.n === 'Mahatma Gandhi Marg').flatMap((w) => w.v).filter((i) => verts[i][3] > 11));
 
 /** A route as even steps, with the bend, slope and time left at each one. */
 function line(ids, left) {
@@ -23,7 +28,7 @@ function line(ids, left) {
   for (let i = 1; i < ids.length; i++) {
     const a = verts[ids[i - 1]], b = verts[ids[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]), l0 = left[i - 1], l1 = left[i];
     let d = carry;
-    for (; d < len; d += STEP) { const t = d / len; pts.push({ x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, y: a[2] + (b[2] - a[2]) * t, half: (a[3] + (b[3] - a[3]) * t) / 2, left: l0 + (l1 - l0) * t }); }
+    for (; d < len; d += STEP) { const t = d / len; pts.push({ x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, y: a[2] + (b[2] - a[2]) * t, half: (a[3] + (b[3] - a[3]) * t) / 2, left: l0 + (l1 - l0) * t, out: split.has(ids[i - 1]) && split.has(ids[i]) ? LEFT : 0 }); }
     carry = d - len;
   }
   const at = (i) => pts[Math.max(0, Math.min(pts.length - 1, i))];
@@ -31,6 +36,8 @@ function line(ids, left) {
     const a = at(i - 2), b = at(i + 2), d = Math.hypot(b.x - a.x, b.z - a.z) || 1;
     p.yaw = Math.atan2(b.x - a.x, b.z - a.z); p.fall = (a.y - b.y) / d;
   });
+  const outs = pts.map((_, i) => { let s = 0; for (let k = -3; k <= 3; k++) s += at(i + k).out; return s / 7; });
+  pts.forEach((p, i) => { p.x += Math.cos(p.yaw) * outs[i]; p.z -= Math.sin(p.yaw) * outs[i]; });
   pts.forEach((p, i) => {
     const a = at(i - 2).yaw, b = at(i + 2).yaw, k = Math.abs(Math.atan2(Math.sin(b - a), Math.cos(b - a))) / (4 * STEP);
     p.limit = Math.min(19, Math.sqrt(13 / Math.max(k, 0.02)));
@@ -86,7 +93,7 @@ export class Racing {
       g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '800 60px "Overpass Variable", sans-serif'; g.fillText(r.name, 256, 70, 460);
       const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace;
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, fog: false })); s.scale.set(5.2, 1.3, 1);
-      s.position.set(p.x, p.y + 5 + (r.id === 'bottom' ? 1.5 : 0), p.z); scene.add(s); // two races share a start line
+      s.position.set(p.x, p.y + 5 + (['bottom', 'kangch'].includes(r.id) ? 1.5 : 0), p.z); scene.add(s); // two races share a start line
       return { race: r, m, s };
     });
   }
@@ -241,7 +248,8 @@ export class Racing {
         const p = verts[this.path[i - 1]], q = verts[this.path[i]], d = Math.hypot(q[0] - p[0], q[1] - p[1]);
         if ((run += d) < 9 || d < 0.3) continue;
         run = 0;
-        o.position.set(q[0], q[2] + 0.42, q[1]); o.rotation.set(Math.atan((p[2] - q[2]) / d), Math.atan2(q[0] - p[0], q[1] - p[1]), 0);
+        const way = Math.atan2(q[0] - p[0], q[1] - p[1]), out = split.has(this.path[i]) ? LEFT : 0;
+        o.position.set(q[0] + Math.cos(way) * out, q[2] + 0.42, q[1] - Math.sin(way) * out); o.rotation.set(Math.atan((p[2] - q[2]) / d), way, 0);
         o.scale.setScalar(Math.min(1.2, q[3] * 0.33)); o.updateMatrix(); this.arrows.setMatrixAt(k++, o.matrix);
       }
       this.arrows.count = k;

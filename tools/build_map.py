@@ -7,7 +7,7 @@ Streets, buildings and places: (c) OpenStreetMap contributors, ODbL.
 Elevation: Terrain Tiles on AWS (SRTM and others).
 Distances are metres: x runs east, z runs south, y is up.
 """
-import base64, io, json, math, random, sys, urllib.parse, urllib.request
+import base64, io, json, math, random, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -21,7 +21,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
 LAT, LON = 27.328451, 88.614286
-SOUTH, WEST, NORTH, EAST = 27.3140, 88.6030, 27.3400, 88.6225
+SOUTH, WEST, NORTH, EAST = 27.3140, 88.6030, 27.3735, 88.6312  # Deorali up to Tashi View Point
 CELL = 5
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / '.cache'
@@ -37,20 +37,32 @@ X1, Z1 = to_xz(SOUTH, EAST)
 
 # ---------- Downloads ----------
 def osm():
-    f = CACHE / 'osm.json'
+    """Everything in the box, from OpenStreetMap's own server, a piece at a time."""
+    f = CACHE / 'osm_big.json'
     if not f.exists():
-        b = f'{SOUTH},{WEST},{NORTH},{EAST}'
-        kinds = ''.join(f'way["{k}"]({b});' for k in
-                        ('highway', 'building', 'natural', 'landuse', 'leisure', 'waterway', 'aerialway'))
-        q = f'[out:json][timeout:60];({kinds}relation["building"]({b});node["name"]({b});node["aerialway"]({b}););out body geom;'
-        for host in ('overpass.kumi.systems', 'overpass-api.de'):
-            try:
-                r = urllib.request.Request(f'https://{host}/api/interpreter', urllib.parse.urlencode({'data': q}).encode(), AGENT)
-                f.write_bytes(urllib.request.urlopen(r, timeout=90).read())
-                break
-            except OSError as e:
-                print(host, e, file=sys.stderr)
-    return json.loads(f.read_text())['elements']
+        def piece(c):
+            u = 'https://api.openstreetmap.org/api/0.6/map.json?bbox=' + ','.join(f'{v:.5f}' for v in c)
+            for wait in (3, 10, 30, 0):
+                try: return json.loads(urllib.request.urlopen(urllib.request.Request(u, headers=AGENT), timeout=60).read())['elements']
+                except OSError as e:
+                    print(e, file=sys.stderr); time.sleep(wait)
+            raise SystemExit('OpenStreetMap did not answer')
+        dx, dy = (EAST - WEST) / 2, (NORTH - SOUTH) / 5
+        with ThreadPoolExecutor(2) as ex:
+            got = ex.map(piece, [(WEST + dx * i, SOUTH + dy * j, WEST + dx * (i + 1), SOUTH + dy * (j + 1)) for i in range(2) for j in range(5)])
+        f.write_text(json.dumps(list({(e['type'], e['id']): e for g in got for e in g}.values())))
+    every = json.loads(f.read_text())
+    nodes = {e['id']: {'lat': e['lat'], 'lon': e['lon']} for e in every if e['type'] == 'node'}
+    ways = {}
+    for e in every:
+        if e['type'] == 'way':
+            e['nodes'] = [i for i in e['nodes'] if i in nodes]
+            e['geometry'] = [nodes[i] for i in e['nodes']]
+            if len(e['nodes']) > 1: ways[e['id']] = e
+    for e in every:
+        if e['type'] == 'relation':
+            for m in e['members']: m['geometry'] = ways.get(m['ref'], {}).get('geometry', []) if m['type'] == 'way' else []
+    return sorted((e for e in every if e.get('tags') and (e['type'] != 'way' or e['id'] in ways)), key=lambda e: (e['type'], e['id']))
 
 def tile(z, x, y):
     f = CACHE / f'{z}_{x}_{y}.png'
@@ -214,7 +226,7 @@ way_lines = [LineString(P[w['v']]) for w in ways]
 way_tree, solid, fields = STRtree(way_lines), STRtree([p.buffer(2) for p, _ in real]), unary_union([poly(e['geometry']) for e in elements if e['type'] == 'way' and e.get('tags', {}).get('leisure') in ('stadium', 'pitch', 'playground') and len(e['geometry']) > 3] + [Point(-884, 1386).buffer(14)])
 on_net = np.array([i for i, nb in enumerate(nb_all) if nb])
 starts, net_kd, options = on_net[::3], cKDTree(P[on_net]), []
-for part_ in np.array_split(starts, 12):
+for part_ in np.array_split(starts, 48):
     far = dijkstra(graph, indices=part_, limit=700)
     for r, a in enumerate(part_):
         for b in on_net[net_kd.query_ball_point(P[a], 80)]:
@@ -225,7 +237,7 @@ for part_ in np.array_split(starts, 12):
 options.sort(reverse=True)
 trails, mids, tips = 0, [], []
 for score, a, b, flat_d in options:
-    if trails >= 150: break
+    if trails >= 260: break
     mid = (P[a] + P[b]) / 2
     if any(np.hypot(*(mid - m)) < 32 for m in mids) or any(np.hypot(*(P[q] - t)) < 16 for q in (a, b) for t in tips): continue
     d = (P[b] - P[a]) / flat_d; side = np.array([d[1], -d[0]])
@@ -271,10 +283,14 @@ for e in elements:
     if e['type'] == 'way' and k in ('stadium', 'pitch', 'park', 'playground') and len(e['geometry']) > 3:
         open_ground.setdefault(k, []).append(poly(e['geometry']))
 # Plots for the landmarks modelled by hand: x, z, clear radius. Keep in step with src/landmarks.js.
-PLOTS = {'chorten': (-884, 1386, 14)}
+PLOTS = {'chorten': (-884, 1386, 14), 'tashi': (168, -4690, 20), 'gonjang': (-94, -4496, 26)}
 clear = [Point(x, z).buffer(r) for x, z, r in PLOTS.values()] + [p for v in open_ground.values() for p in v] + [Polygon(p) for p in plazas if len(p) > 3]
 
-# Where the map has streets but no outlines yet, add plausible neighbours.
+# Where the map has streets but no outlines yet, add plausible neighbours. Up in the forest, only next to
+# real houses, so the road to Ganesh Tok and Tashi View Point stays wild.
+homes = cKDTree([(p.centroid.x, p.centroid.y) for p, _, _ in kept])
+def wild(x, z): return (z < -950 or x > 790) and len(homes.query_ball_point((x, z), 70)) < 4
+
 tree_pts = [p for p, _, _ in kept]
 blocked = unary_union([LineString(P[w['v']]).buffer(wide(w) / 2 + (.5 if w['k'] in FOOT else 1)) for w in ways] + clear).buffer(0)
 from shapely.prepared import prep
@@ -293,7 +309,7 @@ for w in sorted(ways, key=lambda w: w.get('n') != 'Mahatma Gandhi Marg'):  # the
             off = wide(w) / 2 + (1.1 if mall else 1.6) + deep / 2
             cx, cz = (a.x + b.x) / 2 - math.sin(ang) * off * side, (a.y + b.y) / 2 + math.cos(ang) * off * side
             s += broad + (random.uniform(.2, 1.2) if mall else random.uniform(1, 9))
-            if random.random() < (.04 if mall else .55 if w['k'] in ('trunk', 'primary') else .4) or not inside(cx, cz): continue
+            if random.random() < (.04 if mall else .55 if w['k'] in ('trunk', 'primary') else .4) or not inside(cx, cz) or wild(cx, cz): continue
             e, w_, s_, n_ = near.at([cx + 8, cx - 8, cx, cx], [cz, cz, cz + 8, cz - 8])
             if not mall and abs(e - w_) + abs(s_ - n_) > 19: continue  # too steep to build on
             q = affinity.rotate(box(cx - broad / 2, cz - deep / 2, cx + broad / 2, cz + deep / 2), ang, use_radians=True)
@@ -314,7 +330,7 @@ for w in ways:
             off = WIDTH[w['k']] / 2 + row + random.uniform(-1, 2)
             cx, cz = (a.x + b.x) / 2 - math.sin(ang) * off * side, (a.y + b.y) / 2 + math.cos(ang) * off * side
             s += broad + random.uniform(3, 15)
-            if random.random() < .35 or not inside(cx, cz): continue
+            if random.random() < .35 or not inside(cx, cz) or wild(cx, cz): continue
             e, w_, s_, n_ = near.at([cx + 8, cx - 8, cx, cx], [cz, cz, cz + 8, cz - 8])
             if abs(e - w_) + abs(s_ - n_) > 17: continue
             q = affinity.rotate(box(cx - broad / 2, cz - deep / 2, cx + broad / 2, cz + deep / 2), ang + random.uniform(-.12, .12), use_radians=True)
@@ -374,33 +390,47 @@ ground = lambda x, z: map_coordinates(G, [(np.atleast_1d(z) - Z0) / CELL, (np.at
 BASE = float(np.floor(G.min()))
 
 # ---------- The hills around, out to Kangchenjunga ----------
-SPOKES, RINGS, R0, R1 = 224, 104, 600, 72000
-mid = Heights(13, LAT - .06, LON - .065, LAT + .06, LON + .065, blur=3)
-far = Heights(10, LAT - .67, LON - .75, LAT + .67, LON + .75)
+# The first ring is the edge of the town itself, so the two meet exactly; rings and spokes crowd together towards the snows.
+CX, CZ = (X0 + X1) / 2, (Z0 + Z1) / 2
+PEAK = math.atan2((LAT - 27.7025) * KZ - CZ, (88.1475 - LON) * KX - CX)
+spokes, a = [], 0
+while a < 2 * math.pi:
+    spokes.append(a)
+    off = abs(math.atan2(math.sin(a - PEAK), math.cos(a - PEAK)))
+    a += math.radians(.22 if off < .42 else .45 if off < .8 else 1.05)
+spokes = np.array(spokes)
+CLOSE, radii = 46, []
+q = 8600.
+while q < 38000: radii.append(q); q *= 1.036
+while q < 64000: radii.append(q); q += 480
+radii += [66000, 70000]
+mid = Heights(13, LAT - .06, LON - .085, LAT + .125, LON + .1, blur=2)
+far = Heights(10, LAT - .67, LON - .75, LAT + .72, LON + .75)
 hills = []
-for r in range(RINGS):
-    rad = R0 * (R1 / R0) ** (r / (RINGS - 1))
-    a = np.arange(SPOKES) / SPOKES * 2 * math.pi
-    x, z = np.cos(a) * rad, np.sin(a) * rad
-    if rad < 5800: h = mid.at(x, z)
-    else:  # far ridges are sampled sparsely, so lean towards the peaks or they get missed
-        da, dr = math.pi / SPOKES, (R1 / R0) ** (.5 / (RINGS - 1))
-        s = np.array([far.at(np.cos(a + da * u) * rad * dr ** v, np.sin(a + da * u) * rad * dr ** v)
-                      for u in np.linspace(-1, 1, 9) for v in np.linspace(-1, 1, 9)])
-        h = s.mean(0) * .35 + s.max(0) * .65
+for k in range(CLOSE + len(radii)):
+    ux, uz = np.cos(spokes), np.sin(spokes)
+    edge = np.minimum((X1 - X0) / 2 / np.maximum(1e-9, abs(ux)), (Z1 - Z0) / 2 / np.maximum(1e-9, abs(uz)))
+    rad = edge * (8300 / edge) ** ((k / CLOSE) ** 1.5) if k < CLOSE else np.full(len(spokes), radii[k - CLOSE])
+    x, z = CX + ux * rad, CZ + uz * rad
+    if k == 0: h = near.at(x, z)
+    elif k < CLOSE: h = mid.at(x, z)
+    else: h = np.maximum(far.at(x, z), np.mean([far.at(x + 160 * i, z + 160 * j) for i in (-1, 0, 1) for j in (-1, 0, 1)], axis=0))
     hills.append(h - rad * rad / (2 * 6371000) * .87)
 
 # ---------- Places ----------
-SIGNS = {'amenity': {'restaurant', 'cafe', 'fast_food', 'police', 'monastery', 'place_of_worship', 'school', 'bus_station', 'taxi', 'fuel', 'fire_station', 'library', 'bank'},
-         'tourism': {'hotel', 'hostel', 'attraction', 'information'}, 'shop': {'books', 'bakery', 'supermarket', 'bicycle', 'outdoor', 'travel_agency'}}
+TRADES = {'amenity': {'restaurant', 'cafe', 'fast_food', 'bar', 'police', 'school', 'bank', 'pharmacy', 'fire_station', 'fuel', 'post_office', 'cinema', 'hospital', 'motorcycle_rental', 'exhibition_centre'},
+          'tourism': {'hotel', 'hostel', 'museum', 'motel', 'guest_house'}, 'office': {'government', 'courier'}}
+FIX = {'Eaglw Shoes': 'Eagle Shoes', 'Lal Bazar': 'Lal Bazaar', 'Old Drjeeling Store Samrat': 'Old Darjeeling Store', 'Coffee cafe day': 'Cafe Coffee Day', 'Laxmi Sweets Bhandar': 'Laxmi Sweets Bhandar'}
 places, seen = [], set()
 for e in elements:
     t = e.get('tags', {})
-    if e['type'] != 'node' or 'name' not in t: continue
-    name = (t.get('name:en') or t['name']).split(' (')[0].strip()
-    if len(name) > 30 or not name.isascii() or name.lower() in seen: continue
-    kind = next((t[k] for k, v in SIGNS.items() if t.get(k) in v), None)
-    x, z = to_xz(e['lat'], e['lon'])
+    if 'name' not in t or e['type'] == 'relation' or 'highway' in t: continue
+    name = (t.get('name:en') or t['name']).split(' (')[0].split(';')[0].strip().replace('\u2019', "'").replace('\u00e9', 'e')
+    name = FIX.get(name, name)
+    if len(name) > 32 or not name.isascii() or name.lower() in seen or name.startswith(('Dr.', 'Deugs', '60 for', '25 rup')) and name != 'Dr. Foot': continue
+    kind = t.get('shop') if t.get('shop') not in (None, 'ticket') else next((t[k] for k, v in TRADES.items() if t.get(k) in v), None)
+    at = e if e['type'] == 'node' else {k: sum(g[k] for g in e['geometry']) / len(e['geometry']) for k in ('lat', 'lon')}
+    x, z = to_xz(at['lat'], at['lon'])
     if kind and inside(x, z):
         seen.add(name.lower())
         places.append([name[0].upper() + name[1:], kind, round(x, 1), round(z, 1)])
@@ -423,10 +453,19 @@ for p, t, made in kept:
     out_b.append({'p': r1(ring.ravel()), 'lo': round(lo - BASE, 1), 'hi': round(hi - BASE, 1), 'm': made,
                   **({'n': t['name']} if t.get('name') else {}), **({'t': t['building']} if t.get('building', 'yes') != 'yes' else {})})
 
+def packed(a):
+    """Heights as the difference from what the neighbours suggest: mostly one small byte each."""
+    q = np.pad(np.round(a).astype(int), ((1, 0), (1, 0)))
+    d = (q[1:, 1:] - q[:-1, 1:] - q[1:, :-1] + q[:-1, :-1]).ravel()
+    out = bytearray()
+    for v in np.where(d < 0, -2 * d - 1, 2 * d).tolist():
+        if v < 255: out.append(v)
+        else: out += bytes((255, v & 255, v >> 8 & 255, v >> 16))
+    return base64.b64encode(bytes(out)).decode()
 b64 = lambda a: base64.b64encode(np.round(a).astype('<i2').tobytes()).decode()
 data = {
-    'grid': {'x0': round(X0, 2), 'z0': round(Z0, 2), 'nx': nx, 'nz': nz, 'cell': CELL, 'base': BASE, 'h': b64((G - BASE) * 20)},
-    'hills': {'spokes': SPOKES, 'rings': RINGS, 'r0': R0, 'r1': R1, 'h': b64(np.array(hills))},
+    'grid': {'x0': round(X0, 2), 'z0': round(Z0, 2), 'nx': nx, 'nz': nz, 'cell': CELL, 'base': BASE, 'h': packed((G - BASE) * 20)},
+    'hills': {'spokes': [round(float(v), 4) for v in spokes], 'close': CLOSE, 'radii': [round(v) for v in radii], 'h': b64(np.array(hills))},
     'v': [[round(float(P[i][0]), 1), round(float(P[i][1]), 1), round(float(H[i] - BASE), 2), round(float(W[i]), 1)] for i in range(len(P))],
     'ways': [{k: v for k, v in w.items() if v} for w in ways],
     'buildings': out_b, 'places': places, 'cable': cable,

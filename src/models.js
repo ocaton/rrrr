@@ -159,16 +159,27 @@ export function cyclist({ frame = '#d6281e', shirt = '#f6c21c', helmet = '#f4f1e
   let spin = 0;
   return {
     root, radius: R, lamp: 0.98,
-    pose({ spin: ds, steer, lean: roll, crank, crouch, trick, down = 0, kick = 0 }) {
+    pose({ spin: ds, steer, lean: roll, crank, crouch, trick, down = 0, kick = 0, rock = 0, fork: dive = 0, shock = 0, bob = 0, shift = 0, fling = null }) {
       spin += ds; front.rotation.x = rear.rotation.x = spin;
       fork.rotation.y = steer * 0.5;
+      // The frame sinks on its springs while the wheels stay on the ground
+      const sag = (dive * 0.55 + shock * 0.45), dip = (dive - shock) * 0.9;
+      bike.position.y = -sag; bike.rotation.set(dip, 0, rock);
+      front.position.y = R - 0.62 + dive; rear.position.y = R + shock;
       const t = trick ? Math.min(1, trick.t) : 0, show = trick ? Math.sin(Math.min(1, t) * Math.PI) ** 0.6 : 0, hands = trick?.kind === 'hands' ? show : 0, sup = trick?.kind === 'superman' ? show : 0;
       flip.rotation.set(trick?.kind === 'flip' ? -ease(t) * Math.PI * 2 : 0, trick?.kind === 'spin' ? trick.dir * ease(t) * Math.PI * 2 : 0, 0);
       const fall = down ? Math.min(1, (1.5 - down) * 4) : 0;
       lean.rotation.z = roll + fall * 1.35;
-      rider.rotation.x = fall * 1.1;
+      rider.rotation.set(fall * 1.1, 0, rock * -0.35);
       rider.position.set(0, fall ? 0.35 * Math.sin(Math.min(1, fall) * Math.PI) - fall * 0.25 : 0, fall * 0.9);
-      const px = 0, py = 0.99 + crouch * 0.06 - (crouch > 1.05 ? (crouch - 1) * 0.35 : 0) + sup * 0.35, pz = -0.27 - crouch * 0.1 - sup * 0.45, tilt = 0.62 + crouch * 0.28 + sup * 0.6 - hands * 0.5;
+      if (!fall) { rider.position.x = -shift * 0.07; rider.position.y = -sag * 0.6; } // hang off towards the inside of the bend
+      if (fling && fall) { // thrown clear: turn about the hips, and undo the lean of the fallen bike the rider hangs from
+        lean.rotation.z = roll + fall * 1.35;
+        const undo = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -lean.rotation.z));
+        rider.quaternion.setFromEuler(new THREE.Euler(fling.turn, fling.yaw, fling.roll, 'YXZ')).premultiply(undo);
+        rider.position.set(fling.x, fling.y, fling.z).applyQuaternion(undo).sub(new THREE.Vector3(0, 1.05, -0.2).applyQuaternion(rider.quaternion));
+      }
+      const px = 0, py = 0.99 - bob * 0.7 + crouch * 0.06 - (crouch > 1.05 ? (crouch - 1) * 0.35 : 0) + sup * 0.35, pz = -0.27 - crouch * 0.1 - sup * 0.45, tilt = 0.62 + bob * 1.1 + crouch * 0.28 + sup * 0.6 - hands * 0.5;
       torso.position.set(px, py, pz); torso.rotation.x = tilt;
       const sy = py + Math.cos(tilt) * 0.48, sz = pz + Math.sin(tilt) * 0.48;
       skull.position.set(0, sy + 0.2 - crouch * 0.03, sz + 0.13);
@@ -200,19 +211,26 @@ export const traffic = {
 };
 
 const limbs = (v, ...parts) => parts.flat().map((g) => { const a = g.attributes.limb.array; a.fill(v); return g; });
-/** People walk in the vertex shader. `limb` says which leg or arm a point is on: legs are 1 and -1, arms 2 and -2. */
+/** People move in the vertex shader. `limb` says what a point belongs to: legs 1 and -1, arms 2 and -2, head 3. */
 export const personParts = () => {
   const still = (g) => { g.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count), 1)); return g; }, P = (...a) => still(part(...a));
-  const hair = '#1c1917', face = '#a97452', jeans = '#30343d';
+  const hair = '#1c1917', face = '#b27c58';
   return {
-    body: merge([P(turned([[0.001, 0.74], [0.165, 0.76], [0.17, 0.92], [0.18, 1.12], [0.205, 1.28], [0.17, 1.37], [0.07, 1.41], [0.001, 1.42]], 10, 0.66), '#ffffff'), ...[-1, 1].flatMap((s) => limbs(s * 2, P(pill(0.056, 0.42, 7), '#ececec', s * 0.225, 1.1, 0, 0, 0, s * 0.07)))]),
-    rest: merge([P(pill(0.05, 0.08, 7), face, 0, 1.43, 0), P(new THREE.SphereGeometry(0.105, 10, 8).scale(0.92, 1.18, 1), face, 0, 1.565, 0.01), P(new THREE.SphereGeometry(0.118, 10, 6, 0, Math.PI * 2, 0, 1.75).scale(0.96, 1.08, 1.02), hair, 0, 1.59, -0.022, -0.35), P(new THREE.SphereGeometry(0.02, 5, 4), face, 0, 1.55, 0.115),
-      ...[-1, 1].flatMap((s) => [...limbs(s, P(pill(0.082, 0.62, 7), jeans, s * 0.09, 0.44, 0), P(pill(0.048, 0.13, 6).rotateX(Math.PI / 2), '#4a3527', s * 0.09, 0.05, 0.05)), ...limbs(s * 2, P(new THREE.SphereGeometry(0.05, 7, 5).scale(0.8, 1.3, 1), face, s * 0.25, 0.82, 0))])]),
+    body: merge([P(turned([[0.001, 0.74], [0.172, 0.76], [0.176, 0.92], [0.18, 1.12], [0.208, 1.28], [0.175, 1.37], [0.075, 1.42], [0.001, 1.43]], 10, 0.66), '#ffffff'), P(new THREE.TorusGeometry(0.085, 0.03, 5, 10).rotateX(Math.PI / 2), '#dcdcdc', 0, 1.4, 0), P(box(0.012, 0.6, 0.02), '#9a9a9a', 0, 1.06, 0.122), P(box(0.36, 0.04, 0.25), '#b5b5b5', 0, 0.77, 0),
+      ...[-1, 1].flatMap((s) => limbs(s * 2, P(pill(0.06, 0.42, 7), '#ececec', s * 0.228, 1.1, 0, 0, 0, s * 0.07)))]),
+    legs: merge([-1, 1].flatMap((s) => limbs(s, P(turned([[0.06, -0.4], [0.075, -0.1], [0.092, 0.22], [0.09, 0.36], [0.001, 0.4]], 8), '#ffffff', s * 0.09, 0.45, 0)))),
+    rest: merge([P(pill(0.05, 0.08, 7), face, 0, 1.43, 0), ...limbs(3, P(new THREE.SphereGeometry(0.105, 10, 8).scale(0.92, 1.18, 1), face, 0, 1.565, 0.01), P(new THREE.SphereGeometry(0.118, 10, 6, 0, Math.PI * 2, 0, 1.75).scale(0.96, 1.08, 1.02), hair, 0, 1.59, -0.022, -0.35), P(new THREE.SphereGeometry(0.02, 5, 4), face, 0, 1.55, 0.115), ...[-1, 1].map((s) => P(new THREE.SphereGeometry(0.014, 5, 4), '#151312', s * 0.037, 1.585, 0.105))),
+      ...[-1, 1].flatMap((s) => [...limbs(s, P(pill(0.05, 0.14, 6).rotateX(Math.PI / 2), '#e9e6dc', s * 0.09, 0.05, 0.05)), ...limbs(s * 2, P(new THREE.SphereGeometry(0.05, 7, 5).scale(0.8, 1.3, 1), face, s * 0.25, 0.82, 0))])]),
+    skirt: merge([P(turned([[0.25, 0.16], [0.235, 0.4], [0.2, 0.7], [0.185, 0.95], [0.19, 1.12], [0.15, 1.13]], 12, 0.78), '#ffffff'), P(turned([[0.253, 0.16], [0.25, 0.22]], 12, 0.78), '#e8c04a')]),
+    bag: merge([P(box(0.24, 0.26, 0.1), '#ffffff', 0.3, 0.56, 0), P(box(0.02, 0.2, 0.03), '#dddddd', 0.27, 0.76, 0)]),
   };
 };
-export const walking = dress(new THREE.MeshLambertMaterial({ vertexColors: true }), 'model', (sh) => {
-  sh.vertexShader = 'attribute float limb, stride;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
-    if (abs(limb) > .5) { bool leg = abs(limb) < 1.5; float hip = leg ? .82 : 1.33, a = sin(stride) * sign(limb) * (leg ? .4 : -.36), y = position.y - hip;
+export const walking = dress(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'model', (sh) => {
+  // aPose: which way the head turns, right arm, left arm, how big the steps are
+  sh.vertexShader = 'attribute float limb, stride; attribute vec4 aPose;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    if (limb > 2.5) { float s = sin(aPose.x), c = cos(aPose.x); transformed.xz = vec2(position.x * c + position.z * s, position.z * c - position.x * s); }
+    else if (abs(limb) > .5) { bool leg = abs(limb) < 1.5; float hip = leg ? .82 : 1.33, raise = leg ? 0. : limb > 0. ? aPose.y : aPose.z, y = position.y - hip;
+      float a = sin(stride) * sign(limb) * aPose.w * (leg ? .5 : -.42 * (1. - min(1., abs(raise)))) + raise;
       transformed.y = hip + y * cos(a) - position.z * sin(a); transformed.z = y * sin(a) + position.z * cos(a); }`);
 });
 
@@ -226,6 +244,11 @@ export const props = {
     ...[-1, 1].flatMap((a) => [-1, 1].map((b) => part(cyl(0.03, 2.2, 4), CHROME, a * 1.02, 1.1, b * 0.7))),
     ...[0, 1, 2, 3].flatMap((k) => [...as(SKIN.wood, part(box(0.48, 0.1, 0.8), '#a58a62', -0.78 + k * 0.52, 0.95, 0.02, 0.12)), ...Array.from({ length: 9 }, (_, i) => part(new THREE.SphereGeometry(0.085, 5, 3), [['#b83a2c', '#cf8d2c', '#7f9c45', '#c7b03a'], ['#cc6d92', '#dba92a', '#80549f', '#eeeae0'], ['#a86b36', '#d9cdb0', '#8f3f2c', '#b98f4a'], ['#ae2c22', '#31578f', '#d0a62a', '#3f7f56']][goods][k], -0.93 + k * 0.52 + (i % 3) * 0.15, 1.03, -0.24 + ((i / 3) | 0) * 0.25))])]),
   pole: () => merge([part(cyl(0.07, 5.2, 6), '#3a4a45', 0, 2.6, 0), part(box(0.06, 0.06, 1.3), '#3a4a45', 0, 5.15, 0.6)]),
+  // The ornate double lamps down the middle of MG Marg
+  lantern: () => merge([part(cyl(0.3, 0.5, 8, 0.2), '#1d2320', 0, 0.25, 0), part(cyl(0.075, 4.4, 8, 0.055), '#1d2320', 0, 2.4, 0), ...[1.1, 3.2, 4.4].map((y) => part(new THREE.SphereGeometry(0.11, 8, 6), '#b8923a', 0, y, 0)), ...[-1, 1].flatMap((s) => [part(new THREE.TorusGeometry(0.36, 0.028, 5, 12, Math.PI), '#1d2320', s * 0.42, 4.42, 0), part(new THREE.TorusGeometry(0.16, 0.02, 5, 10), '#b8923a', s * 0.3, 4.36, 0), part(cyl(0.3, 0.24, 10, 0.1), '#1d2320', s * 0.78, 4.24, 0), part(cyl(0.32, 0.05, 10), '#b8923a', s * 0.78, 4.12, 0)]), part(new THREE.ConeGeometry(0.09, 0.4, 8), '#b8923a', 0, 4.75, 0)]),
+  treebox: () => merge([...as(SKIN.slab, part(box(2.1, 0.75, 2.1), '#8c8a84', 0, 0.36, 0), part(box(2.3, 0.1, 2.3), '#6d6a64', 0, 0.76, 0)), ...as(SKIN.leaf, ...Array.from({ length: 10 }, (_, i) => part(new THREE.SphereGeometry(0.24, 7, 5), i % 2 ? '#4f7a3a' : '#668c44', Math.cos(i * 0.63) * 0.78, 0.92, Math.sin(i * 0.63) * 0.78)))]),
+  /** A folding table under a big beach umbrella. */
+  umbrella: (a = '#d23b34', b = '#f4f1e8') => merge([part(cyl(0.03, 2.3, 5), CHROME, 0, 1.15, 0), ...Array.from({ length: 8 }, (_, i) => part(new THREE.ConeGeometry(1.35, 0.55, 1, 1, true, (i * Math.PI) / 4, Math.PI / 4), i % 2 ? b : a, 0, 2.3, 0)), ...as(SKIN.wood, part(box(1.5, 0.06, 0.8), '#8d6a45', 0, 0.78, 0.2)), ...[-0.65, 0.65].flatMap((x) => [-0.1, 0.5].map((z) => part(cyl(0.025, 0.76, 4), '#5a4630', x, 0.38, z))), ...Array.from({ length: 12 }, (_, i) => part(box(0.16, 0.1, 0.13), ['#c9402f', '#2f62ad', '#dba92a', '#80549f', '#3c8a4a'][i % 5], -0.6 + (i % 6) * 0.24, 0.86, 0.05 + ((i / 6) | 0) * 0.28))]),
   tank: () => part(turned([[0.55, 0], [0.56, 0.92], [0.24, 1.14], [0.2, 1.3], [0.001, 1.32]], 7), '#26282a'),
   darchog: () => merge([part(cyl(0.05, 6.5, 5), '#7a5a3c', 0, 3.25, 0), ...['#2f62ad', '#f5f3ea', '#c8352b', '#3c8a4a', '#edbd2d'].map((c, i) => part(box(0.02, 1.08, 0.5), c, 0, 5.8 - i * 1.1, 0.28))]),
   gondola: () => merge([...as(SKIN.paint, part(taper(1.9, 1.1, 3, 0.95, 0.1, 0.1), '#c2382b', 0, -2.9, 0)), part(taper(1.84, 0.9, 2.9, 0.92, 0.12, 0.12), GLASS, 0, -1.95, 0), part(box(1.7, 0.14, 2.7), '#f7f4ea', 0, -1.45, 0), part(box(0.12, 1.5, 0.12), BLACK, 0, -0.7, 0)]),

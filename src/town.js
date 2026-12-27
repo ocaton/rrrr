@@ -1,9 +1,10 @@
 // Turns the map into meshes: ground, streets, houses, signs, trees and street furniture.
 import * as THREE from 'three';
-import { FLOOR, FOOT, RAMP, Squares, buildings, buildingsAt, cable, dice, eachStreet, flats, grid, ground, insideBuilding, nearestWall, parks, places, ramps, surface, verts, ways } from './map.js';
-import { part, props } from './models.js';
-import { SKIN, dress } from './skins.js';
-import { grassMat, leafyTree, pineTree, treeMat, tuft } from './plants.js';
+import { FLOOR, FOOT, RAMP, Squares, addBox, addSolid, buildings, buildingsAt, cable, dice, eachStreet, flats, grid, ground, insideBuilding, nearestWall, parks, places, ramps, surface, trunks, verts, ways } from './map.js';
+import { paintwork, part, props, traffic as CARS } from './models.js';
+import { EVERYDAY, SEEN_IN_PHOTOS, UPRIGHT } from './names.js';
+import { SKIN, SWAP, dress } from './skins.js';
+import { distantMat, distantTree, grassMat, leafyTree, pineTree, treeMat, tuft } from './plants.js';
 import { buildBoards, buildLandmarks } from './landmarks.js';
 
 const rnd = dice(1975), touch = matchMedia('(pointer: coarse)').matches;
@@ -35,6 +36,26 @@ class Soup {
     return m;
   }
 }
+/** One soup per square of town, so that what is behind you is never drawn. */
+class Soups {
+  constructor(size, skin) { this.size = size; this.skin = skin; this.map = new Map(); }
+  at(x, z) {
+    const k = `${Math.floor(x / this.size)},${Math.floor(z / this.size)}`;
+    if (!this.map.has(k)) this.map.set(k, new Soup());
+    const s = this.map.get(k); s.skin = this.skin; return s;
+  }
+  add(group, mat, shadow, reach) {
+    for (const [k, s] of this.map) if (s.p.length) { const m = s.mesh(mat, shadow); if (reach) nearby(group, m, k.split(',').map((v) => (+v + 0.5) * this.size), reach); else group.add(m); }
+  }
+}
+// How built up it is: 0 in the forest, 1 among houses. Woods, ground colour and crowds all follow it.
+const TOWNY = { cell: 20, nx: Math.ceil(((grid.nx - 1) * grid.cell) / 20) + 1, nz: Math.ceil(((grid.nz - 1) * grid.cell) / 20) + 1 };
+TOWNY.v = new Float32Array(TOWNY.nx * TOWNY.nz);
+for (const b of buildings) {
+  const i = Math.round((b.cx - grid.x0) / 20), j = Math.round((b.cz - grid.z0) / 20);
+  for (let dj = -2; dj <= 2; dj++) for (let di = -2; di <= 2; di++) if (i + di >= 0 && j + dj >= 0 && i + di < TOWNY.nx && j + dj < TOWNY.nz) TOWNY.v[(j + dj) * TOWNY.nx + i + di] += Math.max(0, 0.34 - Math.hypot(di, dj) * 0.11);
+}
+export const builtUp = (x, z) => Math.min(1, TOWNY.v[Math.min(TOWNY.nz - 1, Math.max(0, Math.round((z - grid.z0) / 20))) * TOWNY.nx + Math.min(TOWNY.nx - 1, Math.max(0, Math.round((x - grid.x0) / 20)))]);
 const canvas = (w, h, draw) => {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
@@ -46,6 +67,7 @@ const canvas = (w, h, draw) => {
 };
 
 // ---------- Ground ----------
+const slabs = [];
 function buildGround(group) {
   const { nx, nz, cell, x0, z0, h } = grid, N = 50;
   const urban = new Float32Array(nx * nz);
@@ -60,32 +82,49 @@ function buildGround(group) {
     for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++)
       if (i + di >= 0 && j + dj >= 0 && i + di < nx && j + dj < nz) urban[(j + dj) * nx + i + di] += Math.max(0, 1 - Math.hypot(di, dj) * 0.22);
   }
-  const grass = [col('#64803f'), col('#52723a'), col('#7d8c4a')], earth = col('#8a7152'), paved = col('#a39b8b'), rock = col('#7f7a6c'), c = new THREE.Color();
+  const grass = [col('#64803f'), col('#52723a'), col('#7d8c4a')], earth = col('#8a7152'), paved = col('#a39b8b'), rock = col('#7f7a6c'), floor = col('#465330'), c = new THREE.Color(), up = new THREE.Vector3();
   const mat = dress(new THREE.MeshLambertMaterial({ vertexColors: true }), 'ground');
   const last = (i, n) => Math.min(i, n - 1);
   for (let cj = 0; cj < nz - 1; cj += N) for (let ci = 0; ci < nx - 1; ci += N) {
-    const w = last(ci + N, nx) - ci + 1, d = last(cj + N, nz) - cj + 1, pos = [], color = [], blend = [], idx = [];
+    const w = last(ci + N, nx) - ci + 1, d = last(cj + N, nz) - cj + 1, pos = [], color = [], blend = [], normal = [];
     for (let j = 0; j < d; j++) for (let i = 0; i < w; i++) {
       const gi = ci + i, gj = cj + j, k = gj * nx + gi;
       pos.push(x0 + gi * cell, h[k], z0 + gj * cell);
       const sx = h[gj * nx + last(gi + 1, nx)] - h[gj * nx + Math.max(0, gi - 1)], sz = h[last(gj + 1, nz) * nx + gi] - h[Math.max(0, gj - 1) * nx + gi];
       const steep = Math.hypot(sx, sz) / (2 * cell), patch = Math.sin(gi * 0.31 + Math.sin(gj * 0.17) * 2) + Math.sin(gj * 0.23 + gi * 0.07);
       c.copy(grass[1]).lerp(patch > 0 ? grass[0] : grass[2], Math.min(1, Math.abs(patch) * 0.6));
-      c.lerp(earth, THREE.MathUtils.smoothstep(steep, 0.75, 1.3) * 0.7).lerp(rock, THREE.MathUtils.smoothstep(steep, 1.4, 2.2)).lerp(paved, Math.min(0.85, urban[k]));
+      const wood = 1 - THREE.MathUtils.smoothstep(builtUp(x0 + gi * cell, z0 + gj * cell), 0.05, 0.5);
+      c.lerp(floor, wood * 0.75).lerp(earth, THREE.MathUtils.smoothstep(steep, 0.75, 1.3) * (0.7 - wood * 0.45)).lerp(rock, THREE.MathUtils.smoothstep(steep, 1.4, 2.2)).lerp(paved, Math.min(0.85, urban[k]));
       c.offsetHSL(0, 0, (rnd() - 0.5) * 0.035);
       color.push(c.r, c.g, c.b);
       blend.push(THREE.MathUtils.smoothstep(steep, 0.6, 1.25), Math.min(1, urban[k]), THREE.MathUtils.smoothstep(steep, 1.3, 2.1));
-      if (i < w - 1 && j < d - 1) { const a = j * w + i; idx.push(a, a + w, a + 1, a + 1, a + w, a + w + 1); }
+      normal.push(...up.set(-sx / (2 * cell), 1, -sz / (2 * cell)).normalize().toArray());
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(color, 3));
-    g.setAttribute('blend', new THREE.Float32BufferAttribute(blend, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    const m = new THREE.Mesh(g, mat);
+    // A skirt hangs from the rim of each square, so squares drawn coarsely in the distance never show a gap.
+    const rim = [], edge = [];
+    for (let i = 0; i < w; i++) edge.push([i, 0], [i, d - 1]);
+    for (let j = 0; j < d; j++) edge.push([0, j], [w - 1, j]);
+    const under = new Map();
+    for (const [i, j] of edge) { const a = j * w + i; if (under.has(a)) continue; under.set(a, w * d + rim.length); rim.push(a); }
+    for (const a of rim) { pos.push(pos[a * 3], pos[a * 3 + 1] - 14, pos[a * 3 + 2]); color.push(color[a * 3], color[a * 3 + 1], color[a * 3 + 2]); blend.push(blend[a * 3], blend[a * 3 + 1], blend[a * 3 + 2]); normal.push(normal[a * 3], normal[a * 3 + 1], normal[a * 3 + 2]); }
+    const A = { position: new THREE.Float32BufferAttribute(pos, 3), color: new THREE.Float32BufferAttribute(color, 3), blend: new THREE.Float32BufferAttribute(blend, 3), normal: new THREE.Float32BufferAttribute(normal, 3) };
+    const stops = (n, step) => { const o = []; for (let i = 0; i < n - 1; i += step) o.push(i); o.push(n - 1); return o; };
+    const levels = [1, 2, 5].map((step) => {
+      const xs = stops(w, step), zs = stops(d, step), idx = [], g = new THREE.BufferGeometry();
+      for (let j = 0; j < zs.length - 1; j++) for (let i = 0; i < xs.length - 1; i++) { const a = zs[j] * w + xs[i], b = zs[j] * w + xs[i + 1], e = zs[j + 1] * w + xs[i], f = zs[j + 1] * w + xs[i + 1]; idx.push(a, e, b, b, e, f); }
+      const hang = (a, b) => { const p = under.get(a), q = under.get(b); idx.push(a, b, p, b, q, p, a, p, b, b, p, q); };
+      for (let i = 0; i < xs.length - 1; i++) { hang(xs[i], xs[i + 1]); hang((d - 1) * w + xs[i], (d - 1) * w + xs[i + 1]); }
+      for (let j = 0; j < zs.length - 1; j++) { hang(zs[j] * w, zs[j + 1] * w); hang(zs[j] * w + w - 1, zs[j + 1] * w + w - 1); }
+      for (const k in A) g.setAttribute(k, A[k]);
+      g.setIndex(idx);
+      return g;
+    });
+    const m = new THREE.Mesh(levels[0], mat);
+    levels[0].computeBoundingSphere();
+    for (const g of levels) g.boundingSphere = levels[0].boundingSphere;
     m.receiveShadow = true;
     group.add(m);
+    slabs.push({ m, levels, x: x0 + (ci + w / 2) * cell, z: z0 + (cj + d / 2) * cell });
   }
   // A curtain round the edge hides the join with the distant hills.
   const s = new Soup(), edge = col('#5b8a44');
@@ -114,13 +153,13 @@ const COVER = { service: 'concrete', residential: 'concrete', living_street: 'pa
 const RANK = ['trail', 'path', 'steps', 'footway', 'service', 'living_street', 'residential', 'unclassified', 'tertiary', 'secondary', 'primary', 'trunk', 'pedestrian'];
 
 function buildStreets(group) {
-  const top = new Soup(), sides = new Soup(SKIN.stone), paint = new Soup(), flights = new Map();
-  const flight = (p) => { const k = `${Math.floor(p[0] / 200)},${Math.floor(p[1] / 200)}`; if (!flights.has(k)) flights.set(k, new Soup()); return flights.get(k); };
+  const tops = new Soups(320, 0), sideSoups = new Soups(320, SKIN.stone), paints = new Soups(320, 0), flights = new Soups(200, 0), flight = (p) => flights.at(p[0], p[1]);
   const stone = col('#9c9384'), white = col('#f2efe2'), done = new Set();
-  const TILE = ['#b89a80', '#a98870', '#cfc4b0'].map(col);
+  // MG Marg: wet slate down the middle, a drain either side, then red tile up to the shop doors
+  const MALL = [[0, 0.17, '#a4675a', 'slab'], [0.17, 0.185, '#2f3230', 'metal'], [0.185, 0.23, '#8d8f8c', 'slab'], [0.23, 0.77, '#5a6066', 'slate'], [0.77, 0.815, '#8d8f8c', 'slab'], [0.815, 0.83, '#2f3230', 'metal'], [0.83, 1, '#a4675a', 'slab']].map(([a, b, c, k]) => [a, b, col(c), col(c).offsetHSL(0, 0, -0.022), SKIN[k]]);
   const FLAG = ['#2f62ad', '#f5f3ea', '#c8352b', '#3c8a4a', '#edbd2d'].map(col), riser = col('#857d70');
   ways.forEach((w, wi) => {
-    top.skin = SKIN[COVER[w.k] ?? 'asphalt'];
+    tops.skin = SKIN[COVER[w.k] ?? 'asphalt'];
     const painted = wi % 3 === 0, tone = col('#c6bead');
     const lift = 0.02 + RANK.indexOf(w.k) * 0.006, n = w.v.length, base = col(ASPHALT[w.k]), alt = base.clone().offsetHSL(0, 0, w.k === 'steps' ? -0.13 : w.k === 'pedestrian' ? -0.05 : 0.012);
     const edge = w.v.map((id, i) => {
@@ -138,7 +177,7 @@ function buildStreets(group) {
     const mix = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
     let run = 0;
     for (let i = 1; i < n; i++) {
-      const a = edge[i - 1], b = edge[i], len = Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1]);
+      const a = edge[i - 1], b = edge[i], len = Math.hypot(b.p[0] - a.p[0], b.p[1] - a.p[1]), top = tops.at(a.p[0], a.p[1]), sides = sideSoups.at(a.p[0], a.p[1]);
       const bands = w.k === 'steps' ? Math.max(2, Math.round(len / 0.45)) : w.k === 'pedestrian' ? Math.max(1, Math.round(len / 1.6)) : 1;
       if (w.k === 'steps' && len > 0.05) {
         const stair = flight(a.p); // proper treads, with painted risers on some flights
@@ -153,9 +192,9 @@ function buildStreets(group) {
         }
       } else for (let k = 0; k < bands; k++) {
         const t0 = k / bands, t1 = (k + 1) / bands;
-        if (w.n === 'Mahatma Gandhi Marg') { // laid in squares of tile, with a paler border
-          const l0 = mix(a.L, b.L, t0), r0 = mix(a.R, b.R, t0), l1 = mix(a.L, b.L, t1), r1 = mix(a.R, b.R, t1), N = 11;
-          for (let c = 0; c < N; c++) top.quad(mix(l0, r0, c / N), mix(l0, r0, (c + 1) / N), mix(l1, r1, (c + 1) / N), mix(l1, r1, c / N), c === 0 || c === N - 1 ? TILE[2] : TILE[(k + i + c) % 2]);
+        if (w.n === 'Mahatma Gandhi Marg') {
+          const l0 = mix(a.L, b.L, t0), r0 = mix(a.R, b.R, t0), l1 = mix(a.L, b.L, t1), r1 = mix(a.R, b.R, t1);
+          for (const [u, v, c, d, skin] of MALL) { top.skin = skin; top.quad(mix(l0, r0, u), mix(l0, r0, v), mix(l1, r1, v), mix(l1, r1, u), (k + i) % 2 ? c : d); }
           continue;
         }
         top.quad(mix(a.L, b.L, t0), mix(a.R, b.R, t0), mix(a.R, b.R, t1), mix(a.L, b.L, t1), (bands > 1 ? k : i) % 2 ? base : alt);
@@ -165,7 +204,7 @@ function buildStreets(group) {
       sides.quad(b.R, a.R, drop(a.R), drop(b.R), stone);
       if (['trunk', 'primary', 'secondary', 'tertiary'].includes(w.k) && Math.floor((run += len) / 5) % 2 && len > 2) {
         const o = 0.07, up = 0.025, q = (e, s) => [e.p[0] + e.dz * o * s, e.p[2] + lift + up, e.p[1] - e.dx * o * s];
-        paint.quad(q(a, 1), q(a, -1), q(b, -1), q(b, 1), white);
+        paints.at(a.p[0], a.p[1]).quad(q(a, 1), q(a, -1), q(b, -1), q(b, 1), white);
       }
     }
     // Round off ends and junctions
@@ -176,6 +215,8 @@ function buildStreets(group) {
       let onStreet = false;
       if (FOOT.has(w.k)) eachStreet(x, z, 1, (o) => { if (!FOOT.has(o.k)) onStreet = true; });
       if (onStreet) continue;
+      const top = tops.at(x, z);
+      if (w.n === 'Mahatma Gandhi Marg') { top.skin = SKIN.slate; base.set('#5a6066'); }
       for (let k = 0; k < 12; k++) {
         const a = (k / 12) * Math.PI * 2, b = ((k + 1) / 12) * Math.PI * 2, r = wd / 2;
         top.tri([x, y + lift, z], [x + Math.cos(b) * r, y + lift, z + Math.sin(b) * r], [x + Math.cos(a) * r, y + lift, z + Math.sin(a) * r], base);
@@ -183,8 +224,7 @@ function buildStreets(group) {
     }
   });
   const both = lambert({ side: THREE.DoubleSide });
-  for (const f of flights.values()) group.add(f.mesh(both, false));
-  group.add(top.mesh(lambert({ side: THREE.DoubleSide }), false), sides.mesh(lambert({ side: THREE.DoubleSide }), false), paint.mesh(lambert({ side: THREE.DoubleSide }), false));
+  tops.add(group, both, false); sideSoups.add(group, both, false); paints.add(group, both, false, 700); flights.add(group, both, false, 900);
 }
 
 // ---------- Houses ----------
@@ -227,8 +267,7 @@ function shopfront(night) {
       const x = i * 256, open = i % 3 !== 1;
       if (night) { if (open) { const f = g.createLinearGradient(0, 80, 0, 250); f.addColorStop(0, '#fff0c4'); f.addColorStop(1, '#a8742c'); g.fillStyle = f; g.fillRect(x + 20, 88, 216, 152); } return; }
       g.fillStyle = c; g.fillRect(x + 6, 12, 244, 58); g.fillStyle = 'rgba(255,255,255,.18)'; g.fillRect(x + 6, 12, 244, 10); g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(x + 6, 62, 244, 8);
-      g.fillStyle = i === 5 ? '#33302b' : '#f4eeda'; for (let k = 0, q = x + 46; q < x + 200; k++) { const w = 8 + r() * 16; g.fillRect(q, 30, w, 22); q += w + 5; if (k % 5 === 4) q += 10; } // lettering too far off to read
-      const f = g.createLinearGradient(0, 80, 0, 256); f.addColorStop(0, open ? '#1a1512' : '#7d8280'); f.addColorStop(1, open ? '#5b4a3a' : '#9a9e9b');
+      const f = g.createLinearGradient(0, 80, 0, 256); f.addColorStop(0, open ? '#1a1512' : ['#4b2f6e', '#7d8280', '#7a3038'][(i / 3) | 0]); f.addColorStop(1, open ? '#5b4a3a' : ['#5d3f85', '#9a9e9b', '#93434b'][(i / 3) | 0]);
       g.fillStyle = f; g.fillRect(x + 20, 80, 216, 176);
       if (open) for (let s = 0; s < 4; s++) { // shelves of goods
         for (let q = x + 26; q < x + 222;) { const w = 8 + r() * 12, h = 14 + r() * 16; g.fillStyle = `hsl(${(r() * 360) | 0} ${32 + r() * 28}% ${32 + r() * 28}%)`; g.fillRect(q, 122 + s * 38 - h, w, h); g.fillStyle = 'rgba(255,255,255,.2)'; g.fillRect(q, 122 + s * 38 - h, 2, h); q += w + 1 + r() * 3; }
@@ -242,8 +281,10 @@ function shopfront(night) {
 
 const WALLS = ['#ded3bb', '#dcc296', '#cfa389', '#aec2b2', '#9db7c0', '#cdb1b7', '#e0dccf', '#bfc49c', '#c98d6c', '#b3adc0', '#d2b566', '#90b09f', '#b9b2a5', '#c7bfae'];
 const TIN = ['#3b7355', '#2f7f57', '#4a8a63', '#a63f2f', '#34688f', '#3b7355'];
-const GREENS = ['#98bd9f', '#b4ccb0', '#7fae8c', '#cbd8c2'];
-const STYLE = { 'Lal Bazaar': { wall: '#d2553f', roof: '#2f7f57' }, 'Sikkim Legislative Assembly': { wall: '#f3ead2', roof: '#a63f2f' }, Secretariat: { wall: '#f3ead2', roof: '#2f7f57' }, 'Flower Exhibition Centre': { wall: '#e4f1ec', roof: '#a8d8cf' } };
+const GREENS = ['#a6d3b2', '#bfe0c4', '#8fcbb0', '#cbe5d0', '#7fc2ae', '#b2cf74', '#dcebdc'];
+const STYLE = { 'Lal Bazaar': { wall: '#d2553f', roof: '#2f7f57' }, 'Sikkim Legislative Assembly': { wall: '#f3ead2', roof: '#a63f2f' }, Secretariat: { wall: '#f3ead2', roof: '#2f7f57' }, 'Flower Exhibition Centre': { wall: '#e4f1ec', roof: '#a8d8cf' }, 'Hanuman Tok': { wall: '#f6efe0', roof: '#c8452f' }, 'Ganesh Tok hall': { wall: '#f2cf62', roof: '#3f8f72' } };
+/** Walls with a shop in them, waiting for a name over the door. */
+const fronts = [];
 
 function buildHouses(group) {
   const wallMat = lambert({ map: facade(false), emissiveMap: facade(true), emissive: '#ffffff', emissiveIntensity: 0 });
@@ -253,14 +294,14 @@ function buildHouses(group) {
   const chunks = new Map(), tanks = [], flags = [], concrete = col('#d8d2c4');
 
   for (const b of buildings) {
-    if (b.terrace) continue;
+    if (b.terrace || b.hand) continue;
     const key = `${Math.floor(b.cx / 260)},${Math.floor(b.cz / 260)}`;
     if (!chunks.has(key)) chunks.set(key, [new Soup(SKIN.plaster), new Soup(), new Soup(SKIN.plaster), new Soup(SKIN.concrete)]);
     const [walls, shops, plain, detail] = chunks.get(key), p = b.p, n = b.cnt;
-    const look = STYLE[b.n], green = b.mall && rnd() < 0.7;
+    const look = STYLE[b.n], green = b.mall && rnd() < 0.86;
     const paint = col(b.holy ? '#f7f1e2' : look?.wall ?? (green ? pick(GREENS) : pick(WALLS))).offsetHSL(0, 0, (rnd() - 0.5) * 0.04), white = col('#ffffff');
     const buried = Math.ceil((b.hi - b.lo) / FLOOR + 0.05), low = b.hi - buried * FLOOR, du = (rnd() * 4) | 0, dv = (rnd() * 4) | 0;
-    const gable = n === 4 && b.area < 260 && !b.holy && !b.mall && rnd() < 0.5, rim = gable || b.holy || look ? 0 : 0.85;
+    const gable = n === 4 && b.area < 260 && !b.holy && !b.mall && rnd() < 0.5, rim = gable || b.holy || look ? 0 : 0.85, shed = !rim ? false : n === 4 && b.area < 420 && rnd() < (b.mall ? 0.6 : 0.34);
     const pt = (i, y) => [p[(i % n) * 2], y, p[(i % n) * 2 + 1]];
     for (let i = 0; i < n; i++) {
       const len = Math.hypot(p[((i + 1) % n) * 2] - p[i * 2], p[((i + 1) % n) * 2 + 1] - p[i * 2 + 1]), bays = Math.max(1, Math.round(len / 3));
@@ -280,7 +321,7 @@ function buildHouses(group) {
         plain.quad(q(0, b.top - 1.15, 0.06), q(len, b.top - 1.15, 0.06), q(len, b.top - 0.95, 0.06), q(0, b.top - 0.95, 0.06), col('#dda92f'));
       } else {
       if (buried) strip(walls, low, b.hi, (dv - buried) / 4, dv / 4, bays / 4, paint, u);
-      if (len > 3 && onStreet(p, i * 2)) strip(shops, b.hi, b.hi + FLOOR, 0, 1, bays / 8, white, (du + i) / 8);
+      if (len > 3 && onStreet(p, i * 2)) { strip(shops, b.hi, b.hi + FLOOR, 0, 1, bays / 8, white, (du + i) / 8); fronts.push({ b, len, A: pt(i, b.hi), B: pt(i + 1, b.hi) }); }
       else strip(walls, b.hi, b.hi + FLOOR, dv / 4, (dv + 1) / 4, bays / 4, paint, u);
       if (b.floors > 1) strip(walls, b.hi + FLOOR, b.top, (dv + 1) / 4, (dv + b.floors) / 4, bays / 4, paint, u);
       }
@@ -323,6 +364,10 @@ function buildHouses(group) {
         const ring = (k, y) => pts.map((q) => [b.cx + (q.x - b.cx) * k, y, b.cz + (q.y - b.cz) * k]);
         const lv = [ring(1.12, b.top + 0.1), ring(0.55, b.top + 2.4), ring(0.5, b.top + 3.6), ring(0.62, b.top + 3.7), ring(0.06, b.top + 6)];
         lv.forEach((r, k) => k && r.forEach((q, i) => plain.quad(lv[k - 1][i], lv[k - 1][(i + 1) % n], r[(i + 1) % n], q, k === 2 ? col('#9c2f24') : col('#dda92f'))));
+      } else if (shed) { // the top floor is often an open terrace under a tin roof
+        const ring = (k, y) => pts.map((q) => [b.cx + (q.x - b.cx) * k, y, b.cz + (q.y - b.cz) * k]), lo = ring(1.08, b.top + 2.25), hi = ring(0.3, b.top + 3.5), tin = col(pick(TIN)), post = col('#8f8b82');
+        plain.skin = SKIN.tin; lo.forEach((q, i) => plain.quad(q, lo[(i + 1) % n], hi[(i + 1) % n], hi[i], tin)); plain.quad(hi[0], hi[1], hi[2], hi[3], tin);
+        plain.skin = SKIN.concrete; ring(0.96, 0).forEach((q) => plain.quad([q[0] - 0.12, b.top, q[2]], [q[0] + 0.12, b.top, q[2] + 0.1], [q[0] + 0.12, b.top + 2.4, q[2] + 0.1], [q[0] - 0.12, b.top + 2.4, q[2]], post));
       } else if (b.area > 45) {
         if (insideBuilding(b, b.cx + 1.5, b.cz)) tanks.push([b.cx + 1.5, b.top, b.cz, rnd() * 6]);
         if (rnd() < 0.4 && insideBuilding(b, b.cx, b.cz + 2)) tanks.push([b.cx, b.top, b.cz + 2, 0]);
@@ -352,8 +397,17 @@ function onStreet(p, i) {
 
 // Fine detail is only drawn close by
 const close = [];
-function nearby(group, mesh, [x, z], reach) { group.add(mesh); close.push({ mesh, x, z, reach }); }
-const showNearby = (eye) => { for (const c of close) c.mesh.visible = Math.hypot(c.x - eye.x, c.z - eye.z) < c.reach; };
+function nearby(group, mesh, [x, z], reach, from = 0) { group.add(mesh); close.push({ mesh, x, z, reach, from }); }
+let beat = 0;
+const showNearby = (eye) => {
+  if (beat++ % 6) return;
+  for (const c of close) { const d = Math.hypot(c.x - eye.x, c.z - eye.z); c.mesh.visible = d < c.reach && d >= c.from; }
+  for (const s of slabs) { // far hillsides are drawn with fewer triangles, sunk a little so streets stay on top
+    const d = Math.hypot(s.x - eye.x, s.z - eye.z), k = d < (touch ? 380 : 620) ? 0 : d < 1500 ? 1 : 2;
+    if (s.k === k) continue;
+    s.k = k; s.m.geometry = s.levels[k]; s.m.position.y = [0, -0.9, -3][k]; s.m.updateMatrix(); s.m.matrixWorld.copy(s.m.matrix);
+  }
+};
 
 const furniture = dress(new THREE.MeshLambertMaterial({ vertexColors: true }), 'model');
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), S = new THREE.Vector3(), V = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
@@ -376,40 +430,75 @@ const ROADSIDE = [
   ['Stairs ahead.', 'Knees soft.'], ['Clouds have', 'right of way.'], ['Brakes first.', 'Selfies later.'], ['Easy on the bends,', 'champion.'],
 ];
 function buildSigns(group) {
-  const CW = 512, CH = 96, COLS = 4, ROWS = 21, schemes = [['#1f4e79', '#fff'], ['#b3271e', '#fff'], ['#f4f1e6', '#1e2a2a'], ['#f0b323', '#2a1c06'], ['#1f6b45', '#fff'], ['#6b2350', '#fde9c9']];
-  const list = places.slice(0, COLS * ROWS - 0).map((p) => ({ p })).filter(({ p }) => p[1] !== 'attraction').slice(0, COLS * ROWS);
+  const K = touch ? 0.5 : 1, CW = 512 * K, CH = 64 * K, COLS = 4, ROWS = 64, white = col('#ffffff');
+  const schemes = [['#1f4e79', '#fff'], ['#b3271e', '#fff'], ['#f4f1e6', '#1e2a2a'], ['#f0b323', '#2a1c06'], ['#1f6b45', '#fff'], ['#4b2a72', '#fff'], ['#17181a', '#f3c64a'], ['#e8752a', '#fff8e8'], ['#fff', '#b3271e'], ['#0f5f78', '#ffe08a'], ['#7c1f2c', '#fbe7c6'], ['#eef3d8', '#2c5a30']];
+  const faces = ['800 %px "Overpass Variable", sans-serif', '700 %px Georgia, serif', '800 %px "Overpass Variable", sans-serif', 'italic 700 %px Georgia, serif'];
+  const real = places.map((p) => ({ name: p[0], x: p[2], z: p[3] })), names = [...real.map((p) => p.name), ...SEEN_IN_PHOTOS, ...EVERYDAY].slice(0, COLS * ROWS);
   const tex = canvas(CW * COLS, CH * ROWS, (g) => {
     g.textAlign = 'center'; g.textBaseline = 'middle';
-    list.forEach(({ p }, i) => {
-      const x = (i % COLS) * CW, y = ((i / COLS) | 0) * CH, [bg, fg] = schemes[(i * 7) % schemes.length];
+    names.forEach((name, i) => {
+      const x = (i % COLS) * CW, y = ((i / COLS) | 0) * CH, [bg, fg] = schemes[(i * 7 + ((i / 12) | 0)) % schemes.length];
       g.fillStyle = bg; g.fillRect(x, y, CW, CH);
-      g.strokeStyle = fg; g.lineWidth = 4; g.strokeRect(x + 6, y + 6, CW - 12, CH - 12);
-      g.fillStyle = fg; g.font = '800 54px "Overpass Variable", sans-serif'; g.fillText(p[0], x + CW / 2, y + CH / 2 + 5, CW - 44);
+      if (i % 3 === 0) { g.strokeStyle = fg; g.lineWidth = 3 * K; g.strokeRect(x + 5 * K, y + 5 * K, CW - 10 * K, CH - 10 * K); }
+      if (i % 5 === 1) { g.fillStyle = fg; g.globalAlpha = 0.9; g.beginPath(); g.arc(x + 34 * K, y + CH / 2, 17 * K, 0, 7); g.fill(); g.globalAlpha = 1; }
+      g.fillStyle = fg; g.font = faces[i % 4].replace('%', Math.round(42 * K)); g.fillText(i % 4 === 2 ? name.toUpperCase() : name, x + CW / 2 + (i % 5 === 1 ? 22 * K : 0), y + CH / 2 + 3 * K, CW - 84 * K);
     });
   });
-  const s = new Soup(), white = col('#ffffff'), used = new Set();
-  list.forEach(({ p }, i) => {
+  const boardsAt = new Soups(280, 0), uv = (i) => { const u = (i % COLS) / COLS, v = 1 - ((i / COLS) | 0) / ROWS; return [[u, v - 1 / ROWS], [u + 1 / COLS, v - 1 / ROWS], [u + 1 / COLS, v], [u, v]]; };
+  /** A board flat on a wall: `s` metres along it, `o` metres out. */
+  const put = (f, s, y, w, h, o, i) => {
+    const ex = (f.B[0] - f.A[0]) / f.len, ez = (f.B[2] - f.A[2]) / f.len, q = (a, up) => [f.A[0] + ex * a - ez * o, y + up, f.A[2] + ez * a + ex * o];
+    boardsAt.at(f.A[0], f.A[2]).quad(q(s - w / 2, 0), q(s + w / 2, 0), q(s + w / 2, h), q(s - w / 2, h), white, ...uv(i));
+  };
+  // Every shop door is a slot. Real names go to the slot nearest their place on the map.
+  const slots = [];
+  for (const f of fronts) { const n = Math.max(1, Math.round(f.len / 5)), w = f.len / n; for (let k = 0; k < n; k++) { const s = (k + 0.5) * w, t = s / f.len; slots.push({ f, s, w: Math.min(5.4, w - 0.25), x: f.A[0] + (f.B[0] - f.A[0]) * t, z: f.A[2] + (f.B[2] - f.A[2]) * t, i: -1 }); } }
+  const lost = [];
+  real.forEach((p, i) => { let best = null, bd = 34; for (const q of slots) if (q.i < 0) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < bd) { bd = d; best = q; } } if (best) best.i = i; else lost.push([p, i]); });
+  const extra = names.length - real.length, photo = SEEN_IN_PHOTOS.length;
+  let seen = 0;
+  for (const q of slots) {
+    const mall = q.f.b.mall;
+    if (q.i < 0 && mall && seen < photo && rnd() < 0.3) q.i = real.length + seen++;
+    if (q.i < 0) { if (rnd() > (mall ? 0.97 : 0.82)) continue; q.i = real.length + photo + ((rnd() * (extra - photo)) | 0); }
+    put(q.f, q.s, q.f.b.hi + 2.3, q.w, 0.72, 0.12, q.i);
+    if (mall && q.f.b.floors > 2 && rnd() < 0.4) put(q.f, q.s, q.f.b.hi + FLOOR * 2 - 0.62, q.w * 0.8, 0.6, 0.78, real.length + photo + ((rnd() * (extra - photo)) | 0));
+  }
+  // Places up a lane with no shop wall nearby hang their board on the nearest house
+  for (const [p, i] of lost) {
     let best = null;
-    for (let dx = -24; dx <= 24; dx += 12) for (let dz = -24; dz <= 24; dz += 12)
-      for (const b of buildingsAt(p[2] + dx, p[3] + dz)) {
-        const w = nearestWall(b, p[2], p[3]);
-        const j = (w[3] + 2) % b.p.length, ex = b.p[j] - b.p[w[3]], ez = b.p[j + 1] - b.p[w[3] + 1], len = Math.hypot(ex, ez);
-        if (len < 4.5 || used.has(b.cx + ':' + w[3]) || w[0] > 26) continue;
-        // Prefer walls that look onto a street
-        const nx = -ez / len, nz = ex / len, mx = b.p[w[3]] + ex / 2, mz = b.p[w[3] + 1] + ez / 2;
-        let faces = 9;
-        eachStreet(mx + nx * 3.5, mz + nz * 3.5, 0.9, () => (faces = -8));
-        if (!best || w[0] + faces < best.d) best = { d: w[0] + faces, b, k: w[3], nx, nz, mx, mz, ex: ex / len, ez: ez / len, len };
-      }
-    if (!best) return;
-    used.add(best.b.cx + ':' + best.k);
-    const { b, nx, nz, mx, mz, ex, ez, len } = best, hw = Math.min(3.2, len / 2 - 0.3), hh = hw * 0.1875 * 1.05, y = b.hi + FLOOR + 0.25, o = 0.22;
-    const q = (a, h) => [mx + ex * a + nx * o, h, mz + ez * a + nz * o];
-    const u0 = (i % COLS) / COLS, v1 = 1 - ((i / COLS) | 0) / ROWS, u1 = u0 + 1 / COLS, v0 = v1 - 1 / ROWS;
-    s.quad(q(-hw, y), q(hw, y), q(hw, y + hh * 2), q(-hw, y + hh * 2), white, [u0, v0], [u1, v0], [u1, v1], [u0, v1]);
-  });
+    for (let dx = -24; dx <= 24; dx += 12) for (let dz = -24; dz <= 24; dz += 12) for (const b of buildingsAt(p.x + dx, p.z + dz)) {
+      if (!b.floors) continue;
+      const w = nearestWall(b, p.x, p.z), j = (w[3] + 2) % b.p.length, len = Math.hypot(b.p[j] - b.p[w[3]], b.p[j + 1] - b.p[w[3] + 1]);
+      if (len > 4 && w[0] < 28 && (!best || w[0] < best.d)) best = { d: w[0], b, len, A: [b.p[w[3]], 0, b.p[w[3] + 1]], B: [b.p[j], 0, b.p[j + 1]] };
+    }
+    if (best) put(best, best.len / 2, best.b.hi + FLOOR + 0.1, Math.min(5.4, best.len - 0.4), 0.72, 0.2, i);
+  }
   const mat = lambert({ map: tex, emissiveMap: tex, emissive: '#ffffff', emissiveIntensity: 0, side: THREE.DoubleSide });
-  group.add(s.mesh(mat, false));
+  boardsAt.add(group, mat, false, touch ? 260 : 460);
+
+  // Tall signs that stick out over the street
+  const upright = canvas(1024 * K, 1024 * K, (g) => {
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    UPRIGHT.forEach((t, i) => {
+      const x = (i % 8) * 128 * K, y = ((i / 8) | 0) * 512 * K, [bg, fg] = schemes[(i * 5 + 1) % schemes.length], step = Math.min(70, 470 / t.length) * K;
+      g.fillStyle = bg; g.fillRect(x, y, 128 * K, 512 * K); g.strokeStyle = fg; g.lineWidth = 4 * K; g.strokeRect(x + 7 * K, y + 7 * K, 114 * K, 498 * K);
+      g.fillStyle = fg; g.font = `800 ${Math.round(Math.min(64, step / K) * K)}px "Overpass Variable", sans-serif`;
+      [...t].forEach((c, k) => g.fillText(c, x + 64 * K, y + 256 * K + (k - (t.length - 1) / 2) * step + 4 * K));
+    });
+  });
+  const tall = new Soups(280, 0);
+  for (const f of fronts) {
+    if (f.len < 4.5 || f.b.floors < 3 || rnd() > (f.b.mall ? 0.75 : 0.14)) continue;
+    const ex = (f.B[0] - f.A[0]) / f.len, ez = (f.B[2] - f.A[2]) / f.len, s = rnd() < 0.5 ? 0.3 : f.len - 0.3, y = f.b.hi + FLOOR + 0.5, i = (rnd() * 16) | 0, u = (i % 8) / 8, v = 1 - ((i / 8) | 0) / 2;
+    const h = Math.min(4.2, (f.b.floors - 1) * FLOOR - 0.8), q = (o, up) => [f.A[0] + ex * s - ez * o, y + up, f.A[2] + ez * s + ex * o], T = tall.at(f.A[0], f.A[2]);
+    // two faces, so the letters read the right way round from both ends of the street
+    const inn = 0.8, out = 1.75;
+    T.quad(q(inn, 0), q(out, 0), q(out, h), q(inn, h), white, [u, v - 0.5], [u + 0.125, v - 0.5], [u + 0.125, v], [u, v]);
+    T.quad(q(out, 0), q(inn, 0), q(inn, h), q(out, h), white, [u, v - 0.5], [u + 0.125, v - 0.5], [u + 0.125, v], [u, v]);
+  }
+  const tallMat = lambert({ map: upright, emissiveMap: upright, emissive: '#ffffff', emissiveIntensity: 0 });
+  tall.add(group, tallMat, true, touch ? 260 : 460);
 
   const slogans = canvas(1024, 1024, (g) => {
     g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -443,7 +532,7 @@ function buildSigns(group) {
   }
   const board = lambert({ map: slogans, emissiveMap: slogans, emissive: '#ffffff', emissiveIntensity: 0 });
   group.add(boards.mesh(board), legs.mesh(lambert({ side: THREE.DoubleSide })));
-  return [mat, board];
+  return [mat, board, tallMat];
 }
 
 // ---------- Prayer flags ----------
@@ -483,25 +572,41 @@ function buildFlags(group, clock) {
 
 // ---------- Trees ----------
 function buildTrees(group) {
-  const chunks = new Map(), w = (grid.nx - 1) * grid.cell, d = (grid.nz - 1) * grid.cell;
-  for (let k = 0, made = 0; k < 16000 && made < 3400; k++) {
-    const x = grid.x0 + rnd() * w, z = grid.z0 + rnd() * d;
-    let ok = !flats.some((f) => insideBuilding(f, x, z));
-    if (ok) eachStreet(x, z, 0.9, () => (ok = false));
-    if (!ok) continue;
-    for (const b of buildingsAt(x, z)) if (insideBuilding(b, x, z) || nearestWall(b, x, z)[0] < 1.9) { ok = false; break; }
-    if (!ok) continue;
-    // Woods come in clumps, thicker on the steep eastern side; parks stay leafy.
-    const park = parks.some((p) => insideBuilding({ p }, x, z)), clump = Math.sin(x * 0.021 + 2) + Math.sin(z * 0.017 + x * 0.008);
-    if (!park && rnd() > 0.35 + clump * 0.32 + (x > 250 ? 0.35 : 0)) continue;
-    const key = `${Math.floor(x / 300)},${Math.floor(z / 300)},${clump + rnd() * 1.4 > 0.8 && !park ? 1 : 0}`;
-    if (!chunks.has(key)) chunks.set(key, []);
-    chunks.get(key).push([x, ground(x, z) - 0.3, z, rnd() * 6.3]);
-    made++;
+  // How far each 10 m square is from a street, so the woods can be thick where you ride and thin where nobody looks
+  const C = 10, nx = Math.ceil(((grid.nx - 1) * grid.cell) / C), nz = Math.ceil(((grid.nz - 1) * grid.cell) / C), near = new Uint8Array(nx * nz);
+  for (const w of ways) for (const id of w.v) {
+    const i = ((verts[id][0] - grid.x0) / C) | 0, j = ((verts[id][1] - grid.z0) / C) | 0;
+    for (let dj = -5; dj <= 5; dj++) for (let di = -5; di <= 5; di++) if (i + di >= 0 && j + dj >= 0 && i + di < nx && j + dj < nz && di * di + dj * dj < 27) near[(j + dj) * nx + i + di] = 1;
   }
-  const pine = pineTree(), leafy = leafyTree(touch ? 16 : 24), c = new THREE.Color();
-  for (const [key, list] of chunks)
-    nearby(group, scatter(key.endsWith('1') ? pine : leafy, list, { mat: treeMat, scale: () => 0.8 + rnd() * 0.95, colors: () => c.setHSL(0.1 + rnd() * 0.12, 0.3, 0.8 + rnd() * 0.2) }), key.split(',').slice(0, 2).map((v) => (+v + 0.5) * 300), 1100);
+  const chunks = new Map(), wide = new Map(), S = 110;
+  const few = touch ? 0.55 : 1;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const cx = grid.x0 + (i + 0.5) * C, cz = grid.z0 + (j + 0.5) * C, town = builtUp(cx, cz), clump = Math.sin(cx * 0.021 + 2) + Math.sin(cz * 0.017 + cx * 0.008), close = near[j * nx + i];
+    const chance = (close ? 0.86 : 0.24) * few * (1 - town * 0.86) * (0.8 + clump * 0.17);
+    for (let k = 0; k < (close && town < 0.15 ? 2 : 1); k++) {
+      if (rnd() > chance) continue;
+      const x = cx + (rnd() - 0.5) * C, z = cz + (rnd() - 0.5) * C;
+      if (x < 215 && x > -20 && z < -4672 && z > -4880) continue; // kept open for the view from Tashi View Point
+      let ok = !flats.some((f) => insideBuilding(f, x, z));
+      if (ok) eachStreet(x, z, 1.1, () => (ok = false));
+      if (ok) for (const b of buildingsAt(x, z)) if (insideBuilding(b, x, z) || nearestWall(b, x, z)[0] < 1.9) { ok = false; break; }
+      if (!ok) continue;
+      // Dark conifers up towards Ganesh Tok, broad leaves lower down in the town
+      const pine = rnd() < 0.24 + clump * 0.12 + THREE.MathUtils.smoothstep(-z, 500, 1300) * 0.42, size = (close ? 0.85 : 1.15) + rnd() * (pine ? 1.05 : 0.85), y = ground(x, z) - 0.3;
+      const tree = [x, y, z, rnd() * 6.3, size, 0.1 + rnd() * 0.12, 0.8 + rnd() * 0.2];
+      for (const [set, s] of [[chunks, S], [wide, S * 4]]) { const key = `${Math.floor(x / s)},${Math.floor(z / s)},${pine ? 1 : 0}`; if (!set.has(key)) set.set(key, []); set.get(key).push(tree); }
+      if (close) trunks.add([x, z, 0.16 + size * 0.13, y], x, z);
+    }
+  }
+  const pine = pineTree(), leafy = leafyTree(touch ? 14 : 20), far = [distantTree(0), distantTree(1)], c = new THREE.Color(), o = (list) => ({ scale: (n) => list[n][4], colors: (n) => c.setHSL(list[n][5], 0.3, list[n][6]) });
+  for (const [key, list] of chunks) {
+    const [i, j, k] = key.split(',').map(Number);
+    nearby(group, scatter(k ? pine : leafy, list, { mat: treeMat, ...o(list) }), [(i + 0.5) * S, (j + 0.5) * S], SWAP + S * 0.75);
+  }
+  for (const [key, list] of wide) {
+    const [i, j, k] = key.split(',').map(Number);
+    nearby(group, scatter(far[k], list, { mat: distantMat, shadow: false, ...o(list) }), [(i + 0.5) * S * 4, (j + 0.5) * S * 4], touch ? 1500 : 3600);
+  }
 }
 
 /** Long grass beside the trails, paths and lanes, drawn only when you are near it. */
@@ -529,10 +634,14 @@ function buildGrass(group) {
 class Loose {
   constructor(group) { this.group = group; this.squares = new Squares(6); this.flying = []; }
   add(geo, list, radius, weight, colors) {
-    const mesh = scatter(geo, list, { colors });
-    mesh.frustumCulled = false;
-    this.group.add(mesh);
-    list.forEach(([x, y, z, r], i) => this.squares.add({ mesh, i, x, y, z, r, radius, weight, gone: false }, x, z));
+    const tiles = new Map();
+    list.forEach((p, i) => { const k = `${Math.floor(p[0] / 300)},${Math.floor(p[2] / 300)}`; if (!tiles.has(k)) tiles.set(k, []); tiles.get(k).push([...p, i]); });
+    for (const [k, l] of tiles) {
+      const mesh = scatter(geo, l, { colors: colors && ((i) => colors(l[i][4])) });
+      mesh.boundingSphere.radius += 25;
+      nearby(this.group, mesh, k.split(',').map((v) => (+v + 0.5) * 300), touch ? 480 : 900);
+      l.forEach(([x, y, z, r], i) => this.squares.add({ mesh, i, x, y, z, r, radius, weight, gone: false }, x, z));
+    }
   }
   /** Launch anything touching the vehicle. Returns the total weight hit. */
   hit(x, y, z, r, vx, vz) {
@@ -575,12 +684,12 @@ class Loose {
 }
 
 function buildFurniture(group) {
-  const loose = new Loose(group), rails = [], lamps = [], pools = [], planters = [], benches = [], stalls = [], awnings = [[], [], [], []];
+  const loose = new Loose(group), rails = [], lamps = [], pools = [], lanterns = [], boxes = [], planters = [], benches = [], stalls = [], awnings = [[], [], [], []];
   const free = (x, z, r) => !buildingsAt(x, z).some((b) => insideBuilding(b, x, z) || nearestWall(b, x, z)[0] < r);
   for (const w of ways) {
     if (FOOT.has(w.k)) continue;
     const mall = w.n === 'Mahatma Gandhi Marg', lit = w.k !== 'service' && w.k !== 'residential';
-    let lamp = 14, rail = 0, planter = 0, side = 1, market = 0;
+    let lamp = 14, rail = 0, planter = 0, side = 1, market = 0, middle = 0;
     for (let i = 1; i < w.v.length; i++) {
       const a = verts[w.v[i - 1]], b = verts[w.v[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
       if (len < 0.5) continue;
@@ -595,7 +704,7 @@ function buildFurniture(group) {
           if (clear && !on) rails.push([x, y, z, yaw + Math.PI / 2]);
         }
       }
-      if (lit && (lamp += len) > (mall ? 19 : 30)) {
+      if (lit && !mall && (lamp += len) > 30) {
         const [x, y, z] = at(1, 0.35)(side);
         let on = 0;
         eachStreet(x, z, -0.2, () => on++);
@@ -611,10 +720,12 @@ function buildFurniture(group) {
         const landmark = (x, z, r) => [[-181, -154], [-193, -29], [-177, -178], [-243, 328]].some((q) => Math.hypot(q[0] - x, q[1] - z) < r);
         const inTheWay = (x, z) => { let n = 0; eachStreet(x, z, 1.2, (o) => { if (o !== w && o.n !== w.n) n++; }); return n > 0; };
         if ((planter += len) > 6.5) {
-          planter = 0;
+          planter = 0; middle++;
           const [x, y, z] = [b[0], b[2] + 0.06, b[1]];
           if (!landmark(x, z, 4.5) && !inTheWay(x, z)) {
-            if (side > 0) planters.push([x, y, z, yaw]);
+            if (middle % 4 === 0) { lanterns.push([x, y, z, yaw]); pools.push([x, y + 0.08, z]); addSolid(x, z, 0.4, y - 1, y + 4, 6); }
+            else if (middle % 4 === 2) { boxes.push([x, y, z, yaw]); addBox(x, z, 1.05, 1.05, yaw, y - 1, y + 0.75); }
+            else if (side > 0) planters.push([x, y, z, yaw]);
             else for (const s of [-1, 1]) benches.push([x + dz * 0.5 * s, y, z - dx * 0.5 * s, Math.atan2(dz * s, -dx * s)]);
           }
           side = -side;
@@ -623,7 +734,7 @@ function buildFurniture(group) {
           market = 0;
           for (const s of [-1, 1]) {
             const o = Math.min(6.3, b[3] / 2 - 2.2), x = b[0] + dz * o * s, z = b[1] - dx * o * s;
-            if (rnd() < 0.72 && !landmark(x, z, 5) && !inTheWay(x, z) && free(x, z, 1.3)) awnings[(rnd() * awnings.length) | 0].push([x, b[2] + 0.06, z, Math.atan2(-dz * s, dx * s)]);
+            if (rnd() < 0.5 && !landmark(x, z, 5) && !inTheWay(x, z) && free(x, z, 1.3)) awnings[(rnd() * awnings.length) | 0].push([x, b[2] + 0.06, z, Math.atan2(-dz * s, dx * s)]);
           }
         }
       } else if (mall && (planter += len) > 11) {
@@ -643,13 +754,47 @@ function buildFurniture(group) {
   loose.add(props.stall(), stalls, 0.9, 0.2);
   ['#d9482f', '#2f7f57', '#e0a526', '#2f62ad'].forEach((c, i) => loose.add(props.stall(c, i), awnings[i], 0.95, 0.2));
   group.add(scatter(props.pole(), lamps));
+  if (lanterns.length) group.add(scatter(props.lantern(), lanterns), scatter(props.treebox(), boxes), scatter(leafyTree(18), boxes.map(([x, y, z, r]) => [x, y - 0.6, z, r]), { mat: treeMat, scale: (i) => 0.62 + (i % 3) * 0.08 }));
 
   // Lamps at night: a bright head and a soft pool on the street, no real lights needed.
   const bulbs = new THREE.MeshBasicMaterial({ color: '#8b8f88' });
   group.add(scatter(new THREE.BoxGeometry(0.28, 0.1, 0.55).translate(0, 5.08, 1.2), lamps, { mat: bulbs, shadow: false }));
+  if (lanterns.length) for (const s of [-1, 1]) group.add(scatter(new THREE.SphereGeometry(0.15, 8, 6).translate(s * 0.78, 4.0, 0), lanterns, { mat: bulbs, shadow: false }));
   const glow = glowMaterial('#ffb866');
   group.add(scatter(new THREE.PlaneGeometry(13, 13).rotateX(-Math.PI / 2), pools.map((p) => [...p, 0]), { mat: glow, shadow: false }));
+  parkCars(group, free);
   return { loose, bulbs, glow };
+}
+
+/** Cars left at the side of the road, wherever there is a flat enough verge. */
+function parkCars(group, free) {
+  const sets = new Map(), kinds = ['hatch', 'taxi', 'jeep', 'hatch', 'jeep', 'bike'], tint = {};
+  for (const k of new Set(kinds)) tint[k] = CARS[k].tint?.map(col);
+  let gap = 60;
+  for (const w of ways) {
+    if (!['primary', 'secondary', 'tertiary', 'trunk', 'residential', 'unclassified'].includes(w.k)) continue;
+    let row = 0, side = 1;
+    for (let i = 1; i < w.v.length; i++) {
+      const a = verts[w.v[i - 1]], b = verts[w.v[i]], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.5) continue;
+      for (let s = 0; s < len; s += 5.3) {
+        if (row <= 0 && (gap -= 5.3) > 0) continue;
+        if (row <= 0) { row = 1 + ((rnd() * 5) | 0); gap = 25 + rnd() * 70; side = rnd() < 0.7 ? 1 : -1; }
+        row--;
+        const t = s / len, dx = (b[0] - a[0]) / len, dz = (b[1] - a[1]) / len, off = ((a[3] + (b[3] - a[3]) * t) / 2 + 0.95) * side, x = a[0] + dx * s + dz * off, z = a[1] + dz * s - dx * off, y = a[2] + (b[2] - a[2]) * t;
+        if (builtUp(x, z) < 0.12 && rnd() < 0.8) continue;
+        const flatEnough = [-1.8, 0, 1.8].every((u) => [-0.8, 0.8].every((v) => { const g = ground(x + dx * u + dz * v, z + dz * u - dx * v) - y; return g < 0.35 && g > -1.1; }));
+        let on = 0; eachStreet(x, z, 0.75, (o) => { if (o !== w) on++; });
+        if (!flatEnough || on || ![-1.7, 0, 1.7].every((u) => free(x + dx * u, z + dz * u, 1.05))) continue;
+        const kind = pick(kinds), key = `${Math.floor(x / 260)},${Math.floor(z / 260)},${kind}`, yaw = Math.atan2(dx * side, dz * side), hl = CARS[kind].r + 0.05, hw = kind === 'bike' ? 0.35 : kind === 'jeep' ? 0.9 : 0.8;
+        if (!sets.has(key)) sets.set(key, []);
+        sets.get(key).push([x, y - 0.02, z, yaw]);
+        addBox(x, z, hw, hl, yaw, y - 1, y + 1.45);
+      }
+    }
+  }
+  const geo = {};
+  for (const [key, list] of sets) { const [i, j, kind] = key.split(','); nearby(group, scatter((geo[kind] ??= CARS[kind].geo()), list, { mat: paintwork, colors: tint[kind] && (() => pick(tint[kind])) }), [(+i + 0.5) * 260, (+j + 0.5) * 260], touch ? 190 : 330); }
 }
 export function glowMaterial(color) {
   const map = canvas(128, 128, (g) => {
@@ -692,7 +837,7 @@ function buildRopeway(group) {
       const m = new THREE.Mesh(props.gondola(), furniture);
       m.rotation.y = Math.atan2(dir.x, dir.z);
       m.castShadow = true;
-      group.add(m);
+      group.parent.add(m);
       cars.push((time) => m.position.copy(path(0.5 - 0.5 * s * Math.cos(time * 0.05), s)));
     }
   }
@@ -743,7 +888,7 @@ function buildMist(group) {
     }
   });
   const mat = new THREE.SpriteMaterial({ map, transparent: true, opacity: 0.55, depthWrite: false }), list = [];
-  for (let i = 0; i < 22; i++) { // low in the valley to the west and south, never across the streets you ride
+  for (let i = 0; i < 34; i++) { // low in the valley to the west and south, never across the streets you ride
     const m = new THREE.Sprite(mat), x = grid.x0 - 80 - rnd() * 420, z = grid.z0 + rnd() * (grid.nz * grid.cell + 200), y = 200 + rnd() * 190;
     m.scale.set(330 + rnd() * 260, 70 + rnd() * 50, 1); group.add(m); list.push([m, x, y, z, rnd() * 6]);
   }
@@ -758,7 +903,7 @@ export function buildTown(scene) {
   buildLandmarks(group);
   const [walls, shops] = buildHouses(group);
   buildBoards(group);
-  const [signs, boards] = buildSigns(group);
+  const [signs, boards, uprights] = buildSigns(group);
   buildFlags(group, clock);
   buildTrees(group);
   buildGrass(group);
@@ -766,14 +911,17 @@ export function buildTown(scene) {
   const gondolas = buildRopeway(group);
   buildRails(group);
   buildRamps(group);
-  const drift = buildMist(group);
+  const drift = buildMist(scene);
+  // Nothing in here moves, so there is no need to go through all of it every frame
+  group.updateMatrixWorld(true);
+  group.updateMatrixWorld = () => {};
 
   const day = col('#8b8f88'), lit = col('#ffe3ad');
   return {
     loose,
     night(n) {
       walls.emissiveIntensity = n * 0.95; shops.emissiveIntensity = n * 0.9;
-      signs.emissiveIntensity = n * 0.45; boards.emissiveIntensity = n * 0.12;
+      signs.emissiveIntensity = uprights.emissiveIntensity = n * 0.6; boards.emissiveIntensity = n * 0.12;
       bulbs.color.lerpColors(day, lit, n);
       glow.opacity = n * 0.55; glow.visible = n > 0.02;
     },

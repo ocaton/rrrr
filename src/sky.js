@@ -52,17 +52,23 @@ export function createSky(scene) {
   dome.frustumCulled = false;
 
   // Rings of real elevation, spaced wider and wider apart.
-  const { spokes, rings, r0, r1, h } = hills, pos = [], color = [], idx = [], c = new THREE.Color();
-  const rnd = dice(11), forest = [C('#4a7246'), C('#3f6644'), C('#587f4c')], alp = C('#7d7c62'), stone = C('#6b6a6e'), snow = C('#f7fafc');
+  // The first ring is the edge of the town, so the two meet; the rest thin out towards the snows.
+  const { spokes: angles, close, radii, h } = hills, spokes = angles.length, rings = close + radii.length, pos = [], color = [], idx = [], c = new THREE.Color();
+  const cx = (bounds.x0 + bounds.x1) / 2, cz = (bounds.z0 + bounds.z1) / 2, hx = (bounds.x1 - bounds.x0) / 2, hz = (bounds.z1 - bounds.z0) / 2;
+  const rnd = dice(11), forest = [C('#40603c'), C('#35543a'), C('#4d6c43')], haze = C('#7f9aa8'), alp = C('#7d7c62'), stone = C('#6b6a6e'), snow = C('#f7fafc');
   const y = (r, s) => h[r * spokes + ((s + spokes) % spokes)];
   for (let r = 0; r < rings; r++) for (let s = 0; s < spokes; s++) {
-    const rad = r0 * (r1 / r0) ** (r / (rings - 1)), a = (s / spokes) * Math.PI * 2, x = Math.cos(a) * rad, z = Math.sin(a) * rad;
-    const inTown = x > bounds.x0 + 25 && x < bounds.x1 - 25 && z > bounds.z0 + 25 && z < bounds.z1 - 25, e = y(r, s);
+    const ux = Math.cos(angles[s]), uz = Math.sin(angles[s]), edge = Math.min(hx / Math.max(1e-9, Math.abs(ux)), hz / Math.max(1e-9, Math.abs(uz)));
+    const rad = r < close ? edge * (8300 / edge) ** ((r / close) ** 1.5) : radii[r - close], x = cx + ux * rad, z = cz + uz * rad, e = y(r, s);
     // The snow peaks stand a little taller than life, the way they feel when you're there.
-    pos.push(x, e + Math.max(0, e - 3500) * 0.5 - grid.base - (inTown ? 120 : 1.5), z);
-    const rough = Math.sin(s * 1.7 + r * 2.3) * 0.5 + Math.sin(s * 0.6 - r) * 0.5;
+    pos.push(x, e + Math.max(0, e - 3500) * 0.75 - grid.base - (r ? 1.5 : 3), z);
+    // Rock shows through on the steep faces, snow lies on the rest
+    const next = y(Math.min(rings - 1, r + 1), s), wide = Math.max(1, (r < close ? rad * 0.05 : (radii[Math.min(radii.length - 1, r - close + 1)] - rad) || 480)), across = (y(r, s + 1) - y(r, s - 1)) / (rad * (angles[(s + 1) % spokes] - angles[(s + spokes - 1) % spokes] || 1));
+    const steep = Math.hypot((next - e) / wide, across), rough = Math.sin(s * 1.7 + r * 2.3) * 0.5 + Math.sin(s * 0.6 - r) * 0.5;
     c.copy(forest[(rnd() * 3) | 0]);
-    c.lerp(alp, THREE.MathUtils.smoothstep(e, 3000, 4000)).lerp(stone, THREE.MathUtils.smoothstep(e, 3900, 4500)).lerp(snow, THREE.MathUtils.smoothstep(e + rough * 350, 4500, 5100));
+    c.lerp(alp, THREE.MathUtils.smoothstep(e, 3000, 4000)).lerp(stone, THREE.MathUtils.smoothstep(e, 3900, 4500)).lerp(snow, THREE.MathUtils.smoothstep(e + rough * 260 - Math.max(0, steep - 0.55) * 900, 4450, 5150));
+    if (e > 5000) c.lerp(stone, THREE.MathUtils.smoothstep(steep + rough * 0.12, 0.95, 1.7) * 0.6);
+    if (e < 4300) c.lerp(haze, THREE.MathUtils.smoothstep(rad, 2500, 26000) * 0.6); // hills turn blue with distance
     color.push(c.r, c.g, c.b);
     if (r < rings - 1) { const p = r * spokes + s, q = r * spokes + ((s + 1) % spokes); idx.push(p, q, p + spokes, q, q + spokes, p + spokes); }
   }

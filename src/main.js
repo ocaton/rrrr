@@ -9,6 +9,7 @@ import { buildTown } from './town.js';
 import { LANDMARKS } from './landmarks.js';
 import { RACES, Racing, clock, ordinal } from './race.js';
 import { drawAtlas, drawRadar } from './radar.js';
+import { Dust, kickUp } from './dust.js';
 import { bell, chime, honk, rideSound, setMuted, startAudio, thud } from './audio.js';
 
 const $ = (s) => document.querySelector(s), touch = matchMedia('(pointer: coarse)').matches;
@@ -27,9 +28,10 @@ try { Object.assign(saved, JSON.parse(localStorage.getItem('gangtok-downhill') ?
 const save = () => { try { localStorage.setItem('gangtok-downhill', JSON.stringify({ ...saved, found: [...found] })); } catch { /* fine, just not remembered */ } };
 const found = new Set(saved.found);
 
-const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.2, 3200);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.25, 8000);
 const sky = createSky(scene), town = buildTown(scene), traffic = new Traffic(scene, touch ? 70 : 110), people = new People(scene, touch ? 130 : 210);
-const model = cyclist(), player = new Player(model), racing = new Racing(scene, player);
+const model = cyclist(), player = new Player(model), racing = new Racing(scene, player), dust = new Dust(scene);
+traffic.people = people;
 scene.add(model.root);
 const beam = new THREE.SpotLight('#ffe9c0', 0, 60, 0.5, 0.7, 1.1);
 scene.add(beam, beam.target);
@@ -136,6 +138,8 @@ $('#again').addEventListener('click', () => begin(racing.race));
 $('#next').addEventListener('click', () => begin(RACES[(RACES.indexOf(racing.race) + 1) % RACES.length]));
 $('#roam').addEventListener('click', quitRace);
 
+/** What the big map is showing. */
+const look = { x: 0, z: 0, zoom: 1 };
 let toMap = null;
 const raceList = $('#racelist'), placeList = $('#placelist');
 function openPanel() {
@@ -147,7 +151,7 @@ function openPanel() {
     b.children[0].textContent = r.name; b.children[1].textContent = `${r.about}. ${(r.length / 1000).toFixed(1)} km, ${r.drop} m down`;
     b.children[2].textContent = saved.best[r.id] ? `Best ${clock(saved.best[r.id])}, ${ordinal(saved.place[r.id])}` : 'Not ridden yet';
     b.addEventListener('click', () => begin(r));
-    const show = (on) => () => { drawAtlas($('#atlas'), player, racing, found, on ? r : null); };
+    const show = (on) => () => { toMap = drawAtlas($('#atlas'), player, racing, found, look, on ? r : null); };
     b.addEventListener('pointerenter', show(true)); b.addEventListener('pointerleave', show(false)); b.addEventListener('focus', show(true)); b.addEventListener('blur', show(false));
     return b;
   }));
@@ -158,7 +162,8 @@ function openPanel() {
   }));
   $('#tally').textContent = `${found.size} of ${LANDMARKS.length} found`;
   $('#leave').hidden = !racing.race;
-  toMap = drawAtlas($('#atlas'), player, racing, found);
+  Object.assign(look, { x: player.pos.x, z: player.pos.z, zoom: 1 });
+  toMap = drawAtlas($('#atlas'), player, racing, found, look);
   $('#close').focus({ preventScroll: true });
 }
 function closePanel() { paused = false; $('#panel').hidden = true; }
@@ -169,11 +174,31 @@ function travel(x, z) {
 }
 $('#close').addEventListener('click', closePanel);
 $('#leave').addEventListener('click', () => { quitRace(); closePanel(); });
-$('#atlas').addEventListener('click', (e) => { const [x, z] = toMap(e.clientX, e.clientY); if (x > bounds.x0 && x < bounds.x1 && z > bounds.z0 && z < bounds.z1) travel(x, z); });
+{ // Drag to move the map, wheel or button to zoom, tap to ride from there
+  const el = $('#atlas'), redraw = () => { toMap = drawAtlas(el, player, racing, found, look); };
+  let held = null;
+  const zoom = (to) => { look.zoom = Math.min(4, Math.max(look.least ?? 0.2, to)); redraw(); $('#zoom').textContent = look.zoom > (look.least ?? 0) * 1.05 ? 'Whole map' : 'Closer'; };
+  el.addEventListener('pointerdown', (e) => { held = { x: e.clientX, y: e.clientY, mx: look.x, mz: look.z, moved: false }; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', (e) => {
+    if (!held) return;
+    const dx = e.clientX - held.x, dy = e.clientY - held.y;
+    if (!held.moved && Math.hypot(dx, dy) < 7) return;
+    held.moved = true; look.x = held.mx - dx / look.k; look.z = held.mz - dy / look.k; redraw();
+  });
+  el.addEventListener('pointercancel', () => { held = null; });
+  el.addEventListener('pointerup', (e) => {
+    const tap = held && !held.moved; held = null;
+    if (!tap) return;
+    const [x, z] = toMap(e.clientX, e.clientY);
+    if (x > bounds.x0 && x < bounds.x1 && z > bounds.z0 && z < bounds.z1) travel(x, z);
+  });
+  el.addEventListener('wheel', (e) => { e.preventDefault(); zoom(look.zoom * Math.exp(-e.deltaY * 0.0012)); }, { passive: false });
+  $('#zoom').onclick = () => zoom(look.zoom > (look.least ?? 0) * 1.05 ? 0 : 1);
+}
 
 // ---------- Camera ----------
 let snap = true, shake = 0;
-const eye = new THREE.Vector3(), aim = new THREE.Vector3(), want = new THREE.Vector3();
+const eye = new THREE.Vector3(), aim = new THREE.Vector3(), want = new THREE.Vector3(), mid = new THREE.Vector3();
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 let camYaw = 0;
 function follow(dt, time) {
@@ -186,12 +211,14 @@ function follow(dt, time) {
     camera.updateProjectionMatrix();
     return;
   }
-  const p = player.pos, sp = player.speed, back = player.vel.x * Math.sin(player.yaw) + player.vel.z * Math.cos(player.yaw) < -1.8;
+  const thrown = player.down && player.fling && view < 2; // after a crash, watch the rider as well as the bike
+  const p = thrown ? mid.lerpVectors(player.pos, player.fling, 0.6) : player.pos, sp = player.speed, back = player.vel.x * Math.sin(player.yaw) + player.vel.z * Math.cos(player.yaw) < -1.8;
   const [dist, high, ahead] = [[4.3, 2.15, 5], [8.5, 4.4, 6], [-0.1, 1.72, 12]][view];
-  const goal = player.airborne && sp > 3 && view < 2 ? Math.atan2(player.vel.x, player.vel.z) : player.yaw + (back && view < 2 ? Math.PI : 0), k = snap ? 1 : 1 - Math.exp(-(view === 2 ? 24 : 5) * dt);
+  const goal = player.airborne && sp > 3 && view < 2 ? Math.atan2(player.vel.x, player.vel.z) : player.down ? camYaw : player.yaw + (back && view < 2 ? Math.PI : player.tip * 0.1), // look a little into the bend
+     k = snap ? 1 : 1 - Math.exp(-(view === 2 ? 24 : 5) * dt);
   camYaw += Math.atan2(Math.sin(goal - camYaw), Math.cos(goal - camYaw)) * k;
   const s = Math.sin(camYaw), c = Math.cos(camYaw);
-  let d = dist + (view < 2 ? sp * 0.05 : 0);
+  let d = dist + (view < 2 ? sp * 0.05 : 0) + (thrown ? 1.6 : 0);
   if (view < 2) d *= Math.max(0.3, sightline(p.x, p.z, p.x - s * d, p.z - c * d, p.y + high));
   want.set(p.x - s * d, 0, p.z - c * d);
   const tilt = player.airborne ? 0 : Math.sin(-player.pitch) * d * (view === 2 ? 0 : 0.75);
@@ -205,7 +232,9 @@ function follow(dt, time) {
   if (rattle > 0.004 && !calm.matches) { camera.position.x += (Math.random() - 0.5) * rattle; camera.position.y += (Math.random() - 0.5) * rattle; }
   shake *= Math.exp(-7 * dt);
   camera.lookAt(aim);
-  if (view === 2) camera.rotateZ(player.lean * -0.5);
+  // The horizon tips with you, and the view sinks when the springs do
+  if (!calm.matches) { camera.rotateZ(player.lean * (view === 2 ? -0.55 : -0.16)); camera.position.y -= player.bob * (view === 2 ? 0.8 : 0.3); }
+  else if (view === 2) camera.rotateZ(player.lean * -0.5);
   const fov = (innerWidth < innerHeight ? 76 : 64) + Math.min(20, sp * 0.8) + (player.sprinting ? 4 : 0);
   camera.fov += (fov - camera.fov) * (snap ? 1 : 1 - Math.exp(-4 * dt));
   camera.updateProjectionMatrix();
@@ -215,7 +244,7 @@ function follow(dt, time) {
 
 // ---------- Readouts ----------
 const NAMES = { steps: 'Stairway', trail: 'Dirt trail', footway: 'Footpath', path: 'Footpath', service: 'Service lane', pedestrian: 'Pedestrian street', trunk: 'National Highway', primary: 'Main road', secondary: 'Main road' };
-const spots = [...places.filter((p) => !['bank', 'travel_agency', 'taxi'].includes(p[1])).map((p) => [p[0], p[2], p[3], 20]), ...LANDMARKS.map((l) => [l.name, l.x, l.z, l.r])];
+const spots = [...places.filter((p) => !['bank', 'travel_agency', 'taxi'].includes(p[1])).map((p) => [p[0], p[2], p[3], 20]), ...LANDMARKS.map((l) => [l.name, l.x, l.z, l.r]), ['VIP Colony', 520, -1075, 90]];
 let lastPlace = '', placeAge = 9;
 function drawText(dt) {
   $('#dial b').textContent = Math.round(player.speed * 3.6);
@@ -257,9 +286,10 @@ let lastCard = null;
 
 function news() {
   for (const n of player.news) {
-    if (n.crash) { shout({ wall: 'Crashed', trick: 'Landed too soon', fall: 'Too far down' }[n.crash], '', 'bad'); thud(12); shake = 0.6; }
+    if (n.crash) { shout({ wall: 'Crashed', trick: 'Landed too soon', fall: 'Too far down', tree: 'Hit a tree', nose: 'Nose first' }[n.crash], '', 'bad'); thud(12); shake = 0.6; }
     if (n.trick) { shout(n.trick, 'Energy up', 'good'); chime([784, 988]); }
-    if (n.air > 0.9 && !player.down) { shout('Big air', `${n.air.toFixed(1)} seconds`, 'good'); player.energy = Math.min(1, player.energy + 0.1); }
+    if (n.air > 0.6 && n.smooth && !player.down) { shout('Smooth landing', 'Speed kept', 'good'); player.energy = Math.min(1, player.energy + 0.08); }
+    else if (n.air > 0.9 && !player.down) { shout('Big air', `${n.air.toFixed(1)} seconds`, 'good'); player.energy = Math.min(1, player.energy + 0.1); }
     if (n.hop) thud(1.2);
   }
   player.news.length = 0;
@@ -268,7 +298,7 @@ function raceNews(list) {
   for (const n of list) {
     if (n.count) { shout(String(n.count), n.count === 3 ? racing.race.about : ''); chime([392]); }
     if (n.go) { shout('Go!', '', 'good'); chime([784]); }
-    if (n.gate) { shout('Halfway', 'Now for the chorten', 'good'); chime([659, 880]); player.energy = 1; }
+    if (n.gate) { shout('Halfway', `Now for ${racing.race.about.split(' to ').at(-1)}`, 'good'); chime([659, 880]); player.energy = 1; }
     if (n.cut) { shout('Short cut', `${n.cut} m saved`, 'good'); chime([659, 784, 988]); player.energy = Math.min(1, player.energy + 0.2); }
     if (n.shoved) thud(4);
     if (n.lost) shout('Going the long way', touch ? 'Tap Reset to go back' : 'Press R to go back');
@@ -293,7 +323,7 @@ function resize() {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
   snap = true;
-  if (paused) toMap = drawAtlas($('#atlas'), player, racing, found);
+  if (paused) toMap = drawAtlas($('#atlas'), player, racing, found, look);
 }
 addEventListener('resize', resize);
 resize();
@@ -329,7 +359,9 @@ function frame(now) {
     drawText(dt);
     drawRadar(player, racing, traffic, found, dt);
   } else { traffic.update(dt, player, () => {}); racing.update(dt, time); player.pose(dt, input); }
-  people.update(dt, time, player);
+  people.update(dt, time, player, traffic);
+  if (playing) kickUp(dust, player, dt);
+  dust.update(dt, 1 - sky.night * 0.75, renderer.domElement.height * 0.9);
   town.loose.update(dt, player.pos.x, player.pos.z);
   sky.advance(playing ? dt : 0);
   follow(dt, time);

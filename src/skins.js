@@ -2,9 +2,9 @@
 import * as THREE from 'three';
 import { dice } from './map.js';
 
-export const SKIN = { plain: 0, asphalt: 1, paver: 2, stone: 3, concrete: 4, dirt: 5, grass: 6, plaster: 7, tin: 8, wood: 9, leaf: 10, slab: 11, paint: 12, glass: 13, metal: 14 };
+export const SKIN = { plain: 0, asphalt: 1, paver: 2, stone: 3, concrete: 4, dirt: 5, grass: 6, plaster: 7, tin: 8, wood: 9, leaf: 10, slab: 11, paint: 12, glass: 13, metal: 14, slate: 15 };
 // How many metres one picture covers, and how strongly it shows, in the order above
-const METRES = [3, 5, 2.4, 3.4, 4.5, 4, 3.2, 5, 2.2, 1.6, 1.5, 2.6, 3, 3, 1], FORCE = [0.5, 1, 1, 1, 0.9, 1, 1, 0.75, 0.9, 1, 1, 0.9, 0.08, 0, 0.4];
+const METRES = [3, 5, 2.4, 3.4, 4.5, 4, 3.2, 5, 2.2, 1.6, 1.5, 2.6, 3, 3, 1, 2.6], FORCE = [0.5, 1, 1, 1, 0.9, 1, 1, 0.75, 0.9, 1, 1, 0.9, 0.08, 0, 0.4, 1];
 const N = 256, LAYERS = 12;
 
 const rnd = dice(808), clamp = (v) => Math.max(0, Math.min(1, v)), ease = (a, b, v) => { v = clamp((v - a) / (b - a)); return v * v * (3 - 2 * v); };
@@ -98,9 +98,9 @@ export function dress(mat, kind = 'world', extra) {
         float e = far.g * .8 - .4 + (gr.g - .5) * .5;
         vec3 tx = mix(gr, di, smoothstep(.4, .6, vBlend.x + e)); tx = mix(tx, st, smoothstep(.4, .6, vBlend.z + e)); tx = mix(tx, co, smoothstep(.35, .65, vBlend.y + e * .5));`,
       hills: 'vec3 tx = texture(uSkins, vec3(q / 260., 10.)).rgb * .6 + texture(uSkins, vec3(q / 1700., 10.)).rgb * .4;',
-    }[kind] ?? 'vec3 tx = mix(vec3(.5), texture(uSkins, vec3(q / METRES[L], float(L < 12 ? L : 0))).rgb, FORCE[L]);';
+    }[kind] ?? 'vec3 tx = mix(vec3(.5), texture(uSkins, vec3(q / METRES[L], float(L < 12 ? L : L == 15 ? 2 : 0))).rgb, FORCE[L]);';
     sh.fragmentShader = `precision highp sampler2DArray; uniform sampler2DArray uSkins; uniform vec3 uZenith, uHorizon; varying float vSkin; varying vec3 vP, vNn;${kind === 'ground' ? 'varying vec3 vBlend;' : ''}
-      const float METRES[15] = float[15](${list(METRES)}); const float FORCE[15] = float[15](${list(FORCE)});\n` + sh.fragmentShader
+      const float METRES[16] = float[16](${list(METRES)}); const float FORCE[16] = float[16](${list(FORCE)});\n` + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
         int L = int(vSkin + .5);
         { vec3 n = normalize(vNn); ${pick}
@@ -110,7 +110,7 @@ export function dress(mat, kind = 'world', extra) {
       .replace('#include <opaque_fragment>', `if (L >= 12) { // paint, glass and bare metal catch the sky
           vec3 e = normalize(vViewPosition), r = reflect(-e, normal); float up = dot(r, (viewMatrix * vec4(0., 1., 0., 0.)).xyz), f = pow(1. - abs(dot(e, normal)), 3.);
           vec3 s = up > 0. ? mix(uHorizon, uZenith, smoothstep(0., .7, up)) : uHorizon * .28 * (1. + up * .6);
-          outgoingLight = mix(outgoingLight, s, L == 12 ? .07 + .5 * f : L == 13 ? .3 + .6 * f : .25 + .45 * f); }
+          outgoingLight = mix(outgoingLight, s, L == 12 ? .07 + .5 * f : L == 13 ? .3 + .6 * f : L == 14 ? .25 + .45 * f : .03 + .42 * f); } // slate shines as if it has just rained
         #include <opaque_fragment>`);
     extra?.(sh);
   };
@@ -137,8 +137,20 @@ export function cutout(w, h, fill, draw) {
   return t;
 }
 /** Leaves are lit as if the whole crown were one round shape, whichever side of a leaf you see. */
-export function foliage(map) {
+/** Trees swap from leaves to a flat picture this many metres away, each tree on its own. */
+export const SWAP = matchMedia('(pointer: coarse)').matches ? 70 : 115;
+export function foliage(map, which) {
   const m = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.38, side: THREE.DoubleSide });
-  m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0')); };
+  m.customProgramCacheKey = () => `leaf-${which}`;
+  m.onBeforeCompile = (sh) => {
+    if (which) sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      #ifdef USE_INSTANCING
+        if (distance(instanceMatrix[3].xyz, cameraPosition) ${which === 'near' ? '>' : '<'} ${SWAP.toFixed(1)}) transformed *= 0.;
+      #endif`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'))
+      // Leaves right in front of the camera thin out, so a tree never blocks your view
+      .replace('#include <alphatest_fragment>', `#include <alphatest_fragment>
+      if (fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(.0671, .00584)))) > smoothstep(2.2, 6.5, length(vViewPosition))) discard;`);
+  };
   return m;
 }

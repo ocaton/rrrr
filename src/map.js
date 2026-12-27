@@ -6,8 +6,26 @@ const bytes = (s) => {
   return new Int16Array(b.buffer);
 };
 
+/** Undo packed() in tools/build_map.py: each height is stored as the difference from what its neighbours suggest. */
+function unpack(s, nx, nz) {
+  const b = Uint8Array.from(atob(s), (c) => c.charCodeAt(0)), out = new Float32Array(nx * nz), W = nx + 1, row = new Int32Array(W * 2);
+  let p = 0;
+  for (let j = 0; j < nz; j++) {
+    const now = (j & 1) * W, was = W - now;
+    if (!j) row.fill(0);
+    row[now] = 0;
+    for (let i = 1; i <= nx; i++) {
+      let v = b[p++];
+      if (v === 255) { v = b[p] | (b[p + 1] << 8) | (b[p + 2] << 16); p += 3; }
+      row[now + i] = (v & 1 ? -(v + 1) / 2 : v / 2) + row[was + i] + row[now + i - 1] - row[was + i - 1];
+      out[j * nx + i - 1] = row[now + i] / 20;
+    }
+  }
+  return out;
+}
+
 export const FOOT = new Set(['footway', 'path', 'steps', 'trail']);
-export const grid = { ...raw.grid, h: Float32Array.from(bytes(raw.grid.h), (v) => v / 20) };
+export const grid = { ...raw.grid, h: unpack(raw.grid.h, raw.grid.nx, raw.grid.nz) };
 export const hills = { ...raw.hills, h: bytes(raw.hills.h) };
 export const { v: verts, ways, places, cable, flats, parks } = raw;
 export const bounds = {
@@ -86,9 +104,9 @@ export function eachStreet(x, z, margin, fn) {
 // Buildings
 const rnd = dice(7);
 export const FLOOR = 3.1;
-const SPECIAL = { Tsuklakhang: 3, 'Enchey Monastery': 2, 'Lal Bazaar': 4, 'Sikkim Legislative Assembly': 2, Secretariat: 4, 'Flower Exhibition Centre': 1 };
+const SPECIAL = { Tsuklakhang: 3, 'Enchey Monastery': 2, 'Lal Bazaar': 4, 'Sikkim Legislative Assembly': 2, Secretariat: 4, 'Flower Exhibition Centre': 1, 'Ganesh Tok': 1, 'Ganesh Tok hall': 2, 'Hanuman Tok': 1 };
 // Two landmarks have an outline on the map but no name, so name them by where they stand.
-const NAMED = [['Enchey Monastery', 478, -829], ['Lal Bazaar', -316, 283]];
+const NAMED = [['Enchey Monastery', 478, -829], ['Lal Bazaar', -316, 283], ['Ganesh Tok hall', 690, -1445, 60], ['Ganesh Tok hall', 681, -1433, 60]];
 const mallWays = ways.filter((w) => w.n === 'Mahatma Gandhi Marg').flatMap((w) => w.v.map((i) => verts[i]));
 const seen = new Set();
 export const buildings = raw.buildings.filter((b) => { const k = b.p.slice(0, 4).join(); return !seen.has(k) && seen.add(k); }).map((b) => {
@@ -100,11 +118,11 @@ export const buildings = raw.buildings.filter((b) => { const k = b.p.slice(0, 4)
     cx += b.p[i * 2] / n; cz += b.p[i * 2 + 1] / n;
   }
   area = Math.abs(area) / 2;
-  let name = NAMED.find(([, x, z]) => area > 300 && Math.hypot(cx - x, cz - z) < 12)?.[0] ?? b.n;
+  let name = NAMED.find(([, x, z, least = 300]) => area > least && Math.hypot(cx - x, cz - z) < 12)?.[0] ?? b.n;
   if (name === 'Tsuklakhang' && area < 500) name = undefined; // the chapel's outbuildings share its name
   const mall = !name && mallWays.some((v) => Math.hypot(v[0] - cx, v[1] - cz) < 25);
   const holy = name === 'Tsuklakhang' || name === 'Enchey Monastery' || ['monastery', 'temple', 'church', 'religious'].includes(b.t);
-  const floors = SPECIAL[name] ?? (holy ? 2 : b.t === 'stadium' || b.t === 'grandstand' ? 2 : mall ? 3 + ((rnd() * 2) | 0) : area < 45 ? 1 + ((rnd() * 2) | 0) : area > 900 ? 2 + ((rnd() * 2) | 0) : 2 + ((rnd() * 4.4) | 0));
+  const floors = SPECIAL[name] ?? (holy ? 2 : b.t === 'stadium' || b.t === 'grandstand' ? 2 : mall ? 4 + ((rnd() * 2.2) | 0) : area < 45 ? 1 + ((rnd() * 2) | 0) : area > 900 ? 2 + ((rnd() * 2) | 0) : 2 + ((rnd() * 4.8) | 0));
   return { ...b, n: name, cnt: n, area, cx, cz, floors, holy, mall, top: b.hi + floors * FLOOR };
 });
 /** Solid things that are modelled by hand (statues, the stupa, stations) but still need walls to bump into. */
@@ -113,6 +131,13 @@ export function addSolid(x, z, r, base, top, sides = 8, yaw = 0) {
   for (let i = 0; i < sides; i++) { const a = yaw + ((i + 0.5) / sides) * Math.PI * 2; p.push(x + Math.cos(a) * r, z + Math.sin(a) * r); }
   blocks.add({ p, cnt: sides, cx: x, cz: z, lo: base, hi: base, top, solid: true }, x - r - 2, z - r - 2, x + r + 2, z + r + 2);
 }
+/** A box-shaped solid: a parked car, a tree box. */
+export function addBox(x, z, hw, hl, yaw, base, top) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), p = [[hw, hl], [hw, -hl], [-hw, -hl], [-hw, hl]].flatMap(([u, v]) => [x + c * u + s * v, z - s * u + c * v]), r = Math.hypot(hw, hl);
+  blocks.add({ p, cnt: 4, cx: x, cz: z, lo: base, hi: base, top, solid: true }, x - r - 2, z - r - 2, x + r + 2, z + r + 2);
+}
+/** Tree trunks near the streets, as [x, z, radius, foot]. */
+export const trunks = new Squares(8);
 const blocks = new Squares(24);
 for (const b of buildings) {
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;

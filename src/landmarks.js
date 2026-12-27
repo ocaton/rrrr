@@ -1,7 +1,7 @@
 // The places people know, modelled by hand, each with something to learn when you ride up.
 import * as THREE from 'three';
 import { addSolid, buildings, cable, ground, insideBuilding, nearestStreet, surface, verts } from './map.js';
-import { merge, paintwork, part } from './models.js';
+import { merge, paintwork, part, props } from './models.js';
 
 // Sources for these facts are listed in the README.
 export const LANDMARKS = [
@@ -17,13 +17,19 @@ export const LANDMARKS = [
   { id: 'assembly', name: 'Legislative Assembly', x: -238, z: 606, r: 45, fact: 'Sikkim was a kingdom until 1975, when it joined India as the 22nd state. Its assembly has 32 seats.' },
   { id: 'friends', name: 'Four Harmonious Friends', x: -243, z: 328, r: 22, fact: 'An elephant, a monkey, a rabbit and a bird reach fruit by standing on each other. The Buddhist tale is about respect and working together.' },
   { id: 'kangch', name: 'Kangchenjunga view', x: 662, z: -774, r: 40, fact: 'Look north-west. At 8,586 m it is the world’s third highest mountain. The national park around it became India’s first mixed World Heritage Site in 2016.' },
+  { id: 'ganesh', name: 'Ganesh Tok', x: 696, z: -1457, r: 42, fact: 'A small temple to Ganesh at about 6,500 feet, beside the hill with the old TV tower. The town lies below you, with Kangchenjunga away to the north-west.' },
+  { id: 'zoo', name: 'Himalayan Zoological Park', x: 687, z: -1500, r: 26, fact: 'Red pandas, Sikkim’s state animal, are bred here, along with blue sheep and Himalayan tahr. The animals live in large enclosures in the forest.' },
+  { id: 'hanuman', name: 'Hanuman Tok', x: 1428, z: -2166, r: 46, fact: 'The story goes that Hanuman rested here on his way to Lakshman, carrying the healing sanjeevani herb. It stands at about 7,200 feet.' },
+  { id: 'tashi', name: 'Tashi View Point', x: 168, z: -4690, r: 44, fact: 'Built by Tashi Namgyal, who ruled Sikkim from 1914 to 1963. The round platform looks straight out at Kangchenjunga. Come at sunrise.' },
+  { id: 'gonjang', name: 'Gonjang Monastery', x: -94, z: -4496, r: 40, fact: 'Founded in 1981 by Tingkye Gonjang Rimpoche. It belongs to the Nyingma school of Tibetan Buddhism.' },
 ];
 
 const col = (c) => new THREE.Color(c), box = (w, h, d) => new THREE.BoxGeometry(w, h, d), cyl = (r, h, n = 10, r2 = r) => new THREE.CylinderGeometry(r2, r, h, n), ball = (r, d = 1) => new THREE.IcosahedronGeometry(r, d);
 const GOLD = '#dda92f', WHITE = '#f7f3e8', RED = '#9c2f24';
 const street = (x, z) => nearestStreet(x, z);
 
-const signs = [];
+const plaques = [];
+const signs = [['VIP Colony', 520, -1075], ['Raj Bhavan', 62, -1138]];
 export function buildLandmarks(group) {
   const add = (parts, x, y, z, yaw = 0, s = 1) => {
     const m = new THREE.Mesh(merge(parts), paintwork);
@@ -68,6 +74,66 @@ export function buildLandmarks(group) {
   };
   stupa(-884, 1386, 1, true);
   stupa(500, -883, 0.42, false);
+
+  // Ganesh Tok: an eight-sided yellow and green temple up on a stone wall, with a gateway and umbrella stalls by the road
+  const dome = (x, z, yaw, s = 1, look = {}) => {
+    const { wall = '#f2c443', trim = '#2f8a6c', roof = '#3f8f72', door = '#b3271e', tip = '#f0b72c' } = look, y = highest(x, z, 5 * s), ring = (r, h, up, c) => part(cyl(r, h, 8).rotateY(Math.PI / 8), c, 0, up, 0);
+    add([ring(7.4, 9, -3.4, '#c9c5bb'), ring(7.7, 0.3, 1.2, '#efece2'), ring(4.7, 3.6, 3.1, wall), ...Array.from({ length: 8 }, (_, k) => [part(box(0.42, 3.6, 0.42), trim, Math.sin((k + 0.5) * 0.7854) * 4.75, 3.1, Math.cos((k + 0.5) * 0.7854) * 4.75, 0, (k + 0.5) * 0.7854), part(box(k ? 1.5 : 2.2, k ? 1.5 : 2.7, 0.12), k ? '#e8efe9' : door, Math.sin(k * 0.7854) * 4.36, k ? 3.3 : 2.7, Math.cos(k * 0.7854) * 4.36, 0, k * 0.7854), part(box(5.4, 0.07, 0.07), trim, Math.sin(k * 0.7854) * 6.75, 2.2, Math.cos(k * 0.7854) * 6.75, 0, k * 0.7854), part(box(5.4, 0.07, 0.07), trim, Math.sin(k * 0.7854) * 6.75, 1.8, Math.cos(k * 0.7854) * 6.75, 0, k * 0.7854), part(box(0.1, 1, 0.1), trim, Math.sin((k + 0.5) * 0.7854) * 7.2, 1.75, Math.cos((k + 0.5) * 0.7854) * 7.2)]).flat(),
+      part(cyl(6.4, 1.5, 8, 2.6).rotateY(Math.PI / 8), roof, 0, 5.6, 0), ring(6.45, 0.18, 4.86, '#f4f1e8'), ring(2.4, 1, 6.7, wall), part(cyl(2.9, 2.6, 8, 0.25).rotateY(Math.PI / 8), tip, 0, 8.4, 0), part(ball(0.3), GOLD, 0, 9.9, 0), part(cyl(0.04, 2, 5), GOLD, 0, 10.6, 0)], x, y, z, yaw, s);
+    return y;
+  };
+  const facing = (x, z) => { const s = street(x, z); return Math.atan2(s.x - x, s.z - z); };
+  const road = (x, z, side) => { const s = street(x, z), o = (verts[s.i][3] / 2 + 1.5) * side; return { x: s.x + Math.cos(s.yaw) * o, z: s.z - Math.sin(s.yaw) * o, y: s.y, yaw: s.yaw + (side > 0 ? -Math.PI / 2 : Math.PI / 2), s }; };
+  const sideOf = (x, z) => { const s = street(x, z); return Math.cos(s.yaw) * (x - s.x) - Math.sin(s.yaw) * (z - s.z) > 0 ? 1 : -1; };
+  const gateway = (x, z, name) => {
+    const g = road(x, z, sideOf(x, z)), y = Math.max(ground(g.x, g.z), g.y - 0.6) - 0.1;
+    add([...[-1, 1].flatMap((s) => [part(box(0.75, 4.2, 0.75), '#b3402e', s * 2.1, 2.1, 0), part(box(0.8, 0.5, 0.8), '#f2d9a0', s * 2.1, 0.9, 0), part(box(0.8, 0.5, 0.8), '#f2d9a0', s * 2.1, 3.1, 0)]), part(box(5.4, 0.9, 0.7), '#f2d9a0', 0, 4.6, 0), part(box(6.2, 0.18, 1.7), '#7a3a2a', 0, 5.2, 0), part(cyl(3.6, 0.7, 4, 2.1).rotateY(Math.PI / 4).scale(1.1, 1, 0.34), '#8c4a35', 0, 5.6, 0), part(cyl(2.2, 0.6, 4, 0.3).rotateY(Math.PI / 4).scale(1.1, 1, 0.34), '#8c4a35', 0, 6.3, 0), part(ball(0.18), GOLD, 0, 6.75, 0)], g.x, y, g.z, g.yaw);
+    for (const s of [-1, 1]) addSolid(g.x + Math.cos(g.yaw) * 2.1 * s, g.z - Math.sin(g.yaw) * 2.1 * s, 0.55, y, y + 6, 4, Math.PI / 4 - g.yaw);
+    plaques.push([name, g.x + Math.sin(g.yaw) * 0.38, y + 4.32, g.z + Math.cos(g.yaw) * 0.38, g.yaw, 2.4, 0.55]);
+    return g;
+  };
+  const hand = (name) => { const b = buildings.find((q) => q.n === name); if (b) b.hand = true; return b; };
+  {
+    const b = hand('Ganesh Tok') ?? { cx: 696, cz: -1457 };
+    dome(b.cx, b.cz, facing(b.cx, b.cz), 0.86); addSolid(b.cx, b.cz, 6.4, highest(b.cx, b.cz, 5) - 9, highest(b.cx, b.cz, 5) + 9);
+    const g = gateway(b.cx, b.cz, 'GANESH TOK'), poles = [];
+    const cloth = [['#d23b34', '#f4f1e8'], ['#2f8a6c', '#f0b72c'], ['#d23b34', '#2f62ad'], ['#e8752a', '#f4f1e8'], ['#2f62ad', '#f0b72c']];
+    [-15, -11.5, -8, 8, 11.5, 15].forEach((d, i) => { const x = g.x + Math.cos(g.yaw) * d, z = g.z - Math.sin(g.yaw) * d; if (Math.abs(ground(x, z) - g.y) < 2.2) add([props.umbrella(...cloth[i % 5])], x, Math.max(ground(x, z), g.y - 0.9), z, g.yaw + 0.2 * ((i % 3) - 1)); });
+    for (let i = 0; i < 9; i++) { const a = i * 0.7, x = b.cx + Math.cos(a) * 10, z = b.cz + Math.sin(a) * 10; poles.push([x, ground(x, z) - 0.3, z, a]); }
+    many(props.darchog(), poles);
+  }
+  {
+    const b = buildings.find((q) => q.n === 'Hanuman Tok');
+    if (b) add([part(cyl(1.9, 5, 8, 0.4), '#f6efe0', 0, 2.5, 0), ...[1, 2.2, 3.4].map((y, i) => part(cyl(1.75 - i * 0.36, 0.3, 8), '#c8452f', 0, y, 0)), part(ball(0.4), GOLD, 0, 5.2, 0), part(cyl(0.04, 3, 5), GOLD, 0, 6.6, 0), part(box(0.04, 0.8, 1.4), '#e8752a', 0, 7.6, 0.75)], b.cx, b.top + 1.6, b.cz);
+  }
+  gateway(682, -1486, 'ZOOLOGICAL PARK');
+  // The old TV tower on the ridge: a bare concrete column with its platforms
+  {
+    const x = 442, z = -1135, y = ground(x, z), c = '#b9b5ab', d = '#6f6e69';
+    add([part(cyl(3.1, 46, 12, 1.7), c, 0, 22, 0), ...[30, 35.5, 41].flatMap((h, i) => [part(cyl(3.7 - i * 0.3, 0.6, 14), d, 0, h, 0), part(cyl(3.75 - i * 0.3, 0.08, 14), '#a8442f', 0, h + 1.2, 0)]), part(cyl(1, 9, 8, 0.6), d, 0, 49, 0), part(cyl(0.14, 6, 5), '#a8442f', 0, 56, 0)], x, y, z);
+    addSolid(x, z, 3.2, y - 3, y + 46, 10);
+  }
+  // Tashi View Point: a round railed platform at the edge of the hill, with a little pavilion and a chorten
+  {
+    const x = 181, z = -4687, y = highest(x, z, 7), R = 8.8, rail = [], n = 34;
+    add([part(cyl(R, 9, 34), '#d5d0c4', 0, -4.1, 0), part(cyl(R + 0.15, 0.22, 34), '#efece2', 0, 0.32, 0), part(cyl(R - 0.6, 0.06, 34), '#a4675a', 0, 0.44, 0), part(cyl(R - 2.6, 0.06, 34), '#8d8f8c', 0, 0.47, 0), part(cyl(2.4, 0.06, 24), '#a4675a', 0, 0.5, 0)], x, y, z);
+    addSolid(x, z, R, y - 9, y + 0.45, 20);
+    for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2; const d = Math.abs(Math.atan2(Math.sin(a - Math.PI), Math.cos(a - Math.PI))); if (d > 0.3) rail.push([x + Math.cos(a) * (R - 0.25), y + 0.45, z + Math.sin(a) * (R - 0.25), -a]); }
+    many(merge([part(box(0.09, 1.1, 0.09), '#2f8a6c', 0, 0.55, 0), part(box(0.06, 0.06, 1.8), '#2f8a6c', 0, 1.08, 0), part(box(0.05, 0.05, 1.8), '#2f8a6c', 0, 0.62, 0)]), rail);
+    for (const [px, , pz] of rail) addSolid(px, pz, 0.5, y, y + 1.5, 4);
+    const px = x + 3.3, pz = z - 4.3; // off to one side of the mountain
+    add([...Array.from({ length: 6 }, (_, k) => part(cyl(0.11, 2.6, 6), '#b3271e', Math.cos(k * 1.047) * 2, 1.3, Math.sin(k * 1.047) * 2)), part(cyl(2.9, 1, 6, 1.1), '#2f8a6c', 0, 3.1, 0), part(cyl(1.3, 0.8, 6, 0.1), GOLD, 0, 4, 0), part(cyl(0.9, 0.5, 6), '#8d6a45', 0, 0.25, 0)], px, y + 0.45, pz);
+    // the pay telescope, pointing at the mountain
+    add([part(cyl(0.06, 1.2, 6), '#3a3c3e', 0, 0.6, 0), part(cyl(0.09, 0.8, 8).rotateX(Math.PI / 2), '#d8dadb', 0, 1.3, 0.1), part(cyl(0.12, 0.2, 8).rotateX(Math.PI / 2), '#2f62ad', 0, 1.3, 0.5)], x - 4.6, y + 0.45, z - 5.6, Math.atan2(-45900 - x, -41400 - z));
+    stupa(x + 14, z + 4, 0.5, false);
+    many(props.darchog(), Array.from({ length: 12 }, (_, i) => { const a = i * 0.17 - 0.5, X = x + Math.cos(a) * 12, Z = z + Math.sin(a) * 12; return [X, ground(X, Z) - 0.3, Z, a, 1, 1.25, 1]; }));
+  }
+  // Gonjang Monastery: two storeys of whitewash under gold
+  {
+    const x = -94, z = -4496, y = highest(x, z, 9), yaw = facing(x, z), win = (w, h, f) => Array.from({ length: Math.floor(w / 3) }, (_, i) => (i - (Math.floor(w / 3) - 1) / 2) * 3).flatMap((u) => [1, -1].flatMap((s) => [part(box(1.5, 2.1, 0.1), RED, u, h, s * f), part(box(1.15, 1.7, 0.14), '#26313a', u, h, s * f), part(box(1.9, 0.24, 0.3), GOLD, u, h + 1.15, s * f)]));
+    add([part(box(21, 9, 17), '#cbc3b2', 0, -4, 0), part(box(18, 5, 14), WHITE, 0, 3, 0), part(box(18.3, 0.9, 14.3), RED, 0, 5.2, 0), part(box(19, 0.25, 15), GOLD, 0, 5.75, 0), part(box(12, 4, 9), WHITE, 0, 7.7, 0), part(box(12.3, 0.9, 9.3), RED, 0, 9.3, 0), part(cyl(9.4, 2.2, 4, 3.4).rotateY(Math.PI / 4).scale(1, 1, 0.76), GOLD, 0, 10.9, 0), part(cyl(3, 1.6, 4, 0.2).rotateY(Math.PI / 4), GOLD, 0, 12.8, 0), part(box(3, 3.2, 0.2), RED, 0, 2.3, 7.05), ...[-1, 1].map((s) => part(box(0.45, 3.8, 0.45), RED, s * 2, 2.4, 8.3)), part(box(5.4, 0.4, 2.2), GOLD, 0, 4.4, 8), ...win(18, 3, 7), ...win(12, 7.8, 4.5)], x, y, z, yaw);
+    addSolid(x, z, 11.4, y - 9, y + 10, 4, -yaw);
+  }
 
   // Four harmonious friends
   for (const [x, z] of [[-243, 328], [183, -329]]) {
@@ -120,15 +186,21 @@ export function buildLandmarks(group) {
 }
 /** Name boards beside the road, so you know where you have arrived. */
 export function buildBoards(group) {
-  const list = [...LANDMARKS.filter((l) => l.id !== 'ropeway').map((l) => [l.name, l.x, l.z]), ...signs], W = 1024, H = 160, c = document.createElement('canvas');
+  const list = [...LANDMARKS.filter((l) => l.id !== 'ropeway' && l.id !== 'zoo').map((l) => [l.name, l.x, l.z]), ...signs, ...plaques], W = 1024, H = 160, c = document.createElement('canvas');
   c.width = W; c.height = H * list.length;
   const g = c.getContext('2d'), pos = [], uv = [], legs = [];
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  list.forEach(([name, lx, lz], i) => {
+  list.forEach(([name, lx, lz, pz, yaw, pw, ph], i) => {
     g.fillStyle = '#12603f'; g.fillRect(0, i * H, W, H); g.strokeStyle = '#fff'; g.lineWidth = 7; g.strokeRect(12, i * H + 12, W - 24, H - 24);
     g.fillStyle = '#fff'; g.font = '800 88px "Overpass Variable", sans-serif'; g.fillText(name, W / 2, i * H + H / 2 + 8, W - 70);
+    const v1 = 1 - i / list.length, v0 = 1 - (i + 1) / list.length;
+    if (pw) { // lettering fixed to a gateway: [name, x, y, z, yaw, half width, height]
+      const q = (a, b) => [lx + Math.cos(yaw) * a, lz + b, pz - Math.sin(yaw) * a];
+      pos.push(...q(-pw, 0), ...q(pw, 0), ...q(pw, ph), ...q(-pw, 0), ...q(pw, ph), ...q(-pw, ph)); uv.push(0, v0, 1, v0, 1, v1, 0, v0, 1, v1, 0, v1);
+      return;
+    }
     const s = street(lx, lz), side = Math.cos(s.yaw) * (lx - s.x) - Math.sin(s.yaw) * (lz - s.z) > 0 ? 1 : -1, off = verts[s.i][3] / 2 + 0.7, x = s.x + Math.cos(s.yaw) * off * side, z = s.z - Math.sin(s.yaw) * off * side, y = s.y + 2.5;
-    const ex = Math.cos(s.yaw), ez = -Math.sin(s.yaw), hw = 2.4, hh = 0.75, v1 = 1 - i / list.length, v0 = 1 - (i + 1) / list.length;
+    const ex = Math.cos(s.yaw), ez = -Math.sin(s.yaw), hw = 2.4, hh = 0.75;
     for (const f of [1, -1]) { // readable from both sides
       const q = (a, b) => [x + ex * a * f + Math.sin(s.yaw) * 0.05 * f, y + b, z + ez * a * f + Math.cos(s.yaw) * 0.05 * f];
       pos.push(...q(-hw, 0), ...q(hw, 0), ...q(hw, hh), ...q(-hw, 0), ...q(hw, hh), ...q(-hw, hh)); uv.push(0, v0, 1, v0, 1, v1, 0, v0, 1, v1, 0, v1);
